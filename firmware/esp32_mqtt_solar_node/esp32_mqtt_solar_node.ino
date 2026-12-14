@@ -1,4 +1,4 @@
-/* Six Hall inputs -> UNO R4 access point -> PC MQTT broker -> UNO gateway.
+/* Six multiplexed IR receivers -> UNO R4 access point -> PC MQTT broker -> UNO gateway.
  * Select the actual board; configure NodeConfig.h and AccessPointSecrets.h.
  */
 #include <WiFi.h>
@@ -18,6 +18,7 @@ struct HallInput { bool stable, candidate; uint32_t changed; };
 HallInput halls[6];
 unsigned nodeId = NodeConfig::MANUAL_NODE_ID, configBits = 255;
 uint8_t hallMask = 0;
+bool hallRawActive[6] = {};
 uint32_t bootId, sequence = 0, lastPublish = 0, lastRetry = 0;
 uint32_t lastGateway = 0, lastCommand = 0;
 bool enabled = NodeConfig::POWER_RELAY_PIN < 0, ready = false, attempted = false, dirty = true;
@@ -31,19 +32,18 @@ bool edgeHardwareReady = false, edgeWireReady = false, edgeAttempted = false, ed
 uint32_t lastEdgeService = 0, lastEdgeRetry = 0;
 
 bool validPins() {
-  uint8_t pins[9]; memcpy(pins, NodeConfig::HALL_PINS, 6); memcpy(pins+6, NodeConfig::HARDWARE_ID_PINS, 3);
+  uint8_t pins[7]; memcpy(pins, NodeConfig::IR_PINS, 4); memcpy(pins+4, NodeConfig::HARDWARE_ID_PINS, 3);
   if (NodeConfig::MANUAL_NODE_ID < 1 || NodeConfig::MANUAL_NODE_ID > MC::MAX_NODES) return false;
-  for (unsigned i = 0; i < 9; ++i) {
+  for (unsigned i = 0; i < 7; ++i) {
     if (!GPIO_IS_VALID_GPIO(pins[i]) || pins[i] == NodeConfig::POWER_RELAY_PIN) return false;
 #if !ARDUINO_USB_CDC_ON_BOOT
     if (pins[i] == TX || pins[i] == RX) return false;
 #endif
-    for (unsigned j = i+1; j < 9; ++j) if (pins[i] == pins[j]) return false;
+    for (unsigned j = i+1; j < 7; ++j) if (pins[i] == pins[j]) return false;
   }
   if (NodeConfig::EDGE_IDENTITY_ENABLED) {
     if (!GPIO_IS_VALID_OUTPUT_GPIO(NodeConfig::EDGE_SDA_PIN) || !GPIO_IS_VALID_OUTPUT_GPIO(NodeConfig::EDGE_SCL_PIN) ||
-        NodeConfig::EDGE_SDA_PIN == NodeConfig::EDGE_SCL_PIN ||
-        NodeConfig::EDGE_SDA_PIN == NodeConfig::POWER_RELAY_PIN || NodeConfig::EDGE_SCL_PIN == NodeConfig::POWER_RELAY_PIN) return false;
+        NodeConfig::EDGE_SDA_PIN == NodeConfig::EDGE_SCL_PIN || NodeConfig::EDGE_SDA_PIN == NodeConfig::POWER_RELAY_PIN || NodeConfig::EDGE_SCL_PIN == NodeConfig::POWER_RELAY_PIN) return false;
     for (uint8_t pin : pins)
       if (pin == NodeConfig::EDGE_SDA_PIN || pin == NodeConfig::EDGE_SCL_PIN) return false;
     for (unsigned i = 0; i < 3; ++i) {
@@ -71,11 +71,15 @@ bool configureId() {
 }
 void readHalls() {
   const uint32_t now = millis();
+  static uint32_t lastScan = 0;
+  if (uint32_t(now - lastScan) < NodeConfig::IR_SAMPLE_MS) return;
+  lastScan = now;
   for (unsigned i = 0; i < 6; ++i) {
-    const bool active = (digitalRead(NodeConfig::HALL_PINS[i]) == LOW) == NodeConfig::HALL_ACTIVE_LOW;
     HallInput &input = halls[i];
+    const bool active = NodeConfig::readIR(i);
+    hallRawActive[i] = active;
     if (active != input.candidate) { input.candidate = active; input.changed = now; }
-    if (input.stable != input.candidate && now - input.changed >= NodeConfig::HALL_DEBOUNCE_MS) {
+    if (input.stable != input.candidate && now - input.changed >= NodeConfig::IR_DEBOUNCE_MS) {
       input.stable = input.candidate;
       if (input.stable) hallMask |= 1U << i; else hallMask &= ~(1U << i);
       dirty = true;
@@ -112,8 +116,6 @@ void serviceEdgeIdentities() {
   const bool stalled = edgeServiced && uint32_t(now - lastEdgeService) >= NodeConfig::EDGE_MAX_SERVICE_GAP_MS;
   edgeServiced = true; lastEdgeService = now;
   if (stalled) {
-    // RX FIFOs have no timestamps. Discard buffered data and rotate nonces after
-    // any service gap so an old queued echo cannot refresh a neighbor claim.
     resetEdgeIdentities();
     if (edgeHardwareReady) for (unsigned side = 0; side < 6; ++side)
       if (!edgeUarts.flush(NodeConfig::EDGE_UART_ADDRESSES[side / 2], side % 2)) { edgeHardwareFailure(now); return; }
@@ -133,9 +135,7 @@ void serviceEdgeIdentities() {
   for (unsigned side = 0; side < 6; ++side) {
     const uint8_t bit = uint8_t(1U << side), address = NodeConfig::EDGE_UART_ADDRESSES[side / 2], channel = side % 2;
     EdgeIdentity::Port &port = edgePorts[side];
-    const bool rawActive = (digitalRead(NodeConfig::HALL_PINS[side]) == LOW) == NodeConfig::HALL_ACTIVE_LOW;
-    // A falling raw Hall reading revokes identity immediately. Attachment waits
-    // for the ordinary debounced Hall state before attempting a handshake.
+    const bool rawActive = hallRawActive[side];
     const bool active = rawActive && (hallMask & bit);
     if (active != bool(edgeContactMask & bit)) {
       port.reset(esp_random()); dirty = true;
@@ -162,8 +162,6 @@ void serviceEdgeIdentities() {
       if (!sent) port.lastTransmit = previousTransmit;
     }
   }
-  // Repeated module IDs/MACs on different edge UARTs indicate wiring or ID
-  // conflicts. Never publish both as apparently valid physical neighbors.
   uint8_t conflicted = 0;
   for (unsigned first = 0; first < 6; ++first) for (unsigned second = first + 1; second < 6; ++second) {
     const EdgeIdentity::Port &a = edgePorts[first], &b = edgePorts[second];
@@ -176,8 +174,13 @@ void serviceEdgeIdentities() {
   }
 }
 bool telemetry() {
+  readHalls();
   JsonDocument doc; doc["type"] = "telemetry"; doc["id"] = nodeId;
   doc["boot_id"] = bootId; doc["seq"] = ++sequence; doc["hall_mask"] = hallMask;
+  doc["hall_mode"] = "digital";
+  doc["hall_valid_mask"] = 63;
+  doc["hall_analog"] = nullptr;
+  doc["hall_baseline_mv"] = nullptr;
   doc["neighbor_detection"] = !NodeConfig::EDGE_IDENTITY_ENABLED ? "disabled" : edgeHardwareReady ? "ready" : "hardware_error";
   JsonArray neighbors = doc["edge_neighbors"].to<JsonArray>();
   const uint32_t now = millis();
@@ -197,7 +200,7 @@ bool telemetry() {
   static const int8_t coords[8][2] = {{0,0},{1,0},{0,1},{-1,1},{-1,0},{0,-1},{1,-1},{2,-1}};
   doc["q"] = NodeConfig::USE_CUSTOM_COORDINATES ? NodeConfig::COORD_Q : coords[nodeId-1][0];
   doc["r"] = NodeConfig::USE_CUSTOM_COORDINATES ? NodeConfig::COORD_R : coords[nodeId-1][1];
-  doc["mac"] = WiFi.macAddress(); doc["rssi"] = WiFi.RSSI(); // UNO AP signal, not ESP-NOW.
+  doc["mac"] = WiFi.macAddress(); doc["rssi"] = WiFi.RSSI();
   return solarPublish(mqtt, telemetryTopic, doc);
 }
 void acknowledge(uint32_t gateway, uint32_t seq, const char *cmd, bool success) {
@@ -246,14 +249,12 @@ void setup() {
     pinMode(NodeConfig::POWER_RELAY_PIN, OUTPUT);
   }
   if (!configureId()) { Serial.println("Unstable hardware ID; MQTT disabled."); return; }
-  for (unsigned i = 0; i < 6; ++i) {
-    pinMode(NodeConfig::HALL_PINS[i], NodeConfig::HALL_USE_PULLUP ? INPUT_PULLUP : INPUT);
-    const bool active = (digitalRead(NodeConfig::HALL_PINS[i]) == LOW) == NodeConfig::HALL_ACTIVE_LOW;
-    halls[i] = {active, active, millis()}; if (active) hallMask |= 1U << i;
-  }
+  NodeConfig::beginIR();
+  for (auto &input : halls) input = {false, false, millis()};
+  readHalls();
   do { bootId = esp_random(); } while (!bootId);
   WiFi.persistent(false); WiFi.setAutoReconnect(false); WiFi.mode(WIFI_STA);
-  WiFi.disconnect(false, false); // Drop any old station association; keep NVS untouched.
+  WiFi.disconnect(false, false);
   solarTopic(telemetryTopic, sizeof(telemetryTopic), nodeId, "telemetry");
   solarTopic(commandTopic, sizeof(commandTopic), nodeId, "command");
   solarTopic(ackTopic, sizeof(ackTopic), nodeId, "ack");
@@ -278,8 +279,6 @@ void loop() {
   }
   if (mqtt.connected()) {
     mqtt.poll();
-    // Wi-Fi/MQTT calls can block. Re-check Hall inputs and discard stale UART
-    // buffers before constructing any telemetry after such a call.
     readHalls(); serviceEdgeIdentities();
     if ((dirty && now - lastPublish >= NodeConfig::CHANGE_MIN_INTERVAL_MS) || now - lastPublish >= NodeConfig::TELEMETRY_PERIOD_MS) {
       lastPublish = now; if (telemetry()) dirty = false;

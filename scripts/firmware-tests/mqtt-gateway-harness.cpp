@@ -311,6 +311,147 @@ void edgeIdentityTests() {
   check(output()["neighbor_detection"] == "hardware_error" && nodes[0].seq == 5,
         "hardware failures remain explicit without keeping a prior neighbor identity");
 }
+JsonDocument analogTelemetry(unsigned sequence = 1) {
+  JsonDocument doc; deserializeJson(doc, telemetry(sequence));
+  doc["hall_mode"] = "analog"; doc["hall_valid_mask"] = 0; doc["hall_mask"] = 0;
+  JsonArray samples = doc["hall_analog"].to<JsonArray>();
+  JsonArray baselines = doc["hall_baseline_mv"].to<JsonArray>();
+  for (unsigned side = 0; side < 6; ++side) {
+    JsonObject sample = samples.add<JsonObject>();
+    sample["raw"] = nullptr; sample["mv"] = nullptr;
+    sample["status"] = side == 3 ? "adc2_unsupported" : "no_adc";
+    if (side < 3) { sample["raw"] = 2000 + side; sample["mv"] = 1600 + side; sample["status"] = "ok"; }
+    baselines.add(nullptr);
+  }
+  return doc;
+}
+void analogHallTests() {
+  reset(); setup(); loop();
+  const std::string topic = std::string(MC::ROOT) + "/nodes/1/telemetry";
+  auto receive = [&](const JsonDocument &doc) {
+    std::string json; serializeJson(doc, json); incoming(topic, json);
+  };
+  incoming(topic, telemetry()); JsonDocument legacy = output();
+  check(legacy["hall_mode"] == "digital" && legacy["hall_valid_mask"] == 63 &&
+        legacy["hall_analog"].isNull() && legacy["hall_baseline_mv"].isNull(),
+        "legacy packets normalize to six known digital inputs without invented analog samples");
+
+  JsonDocument valid = analogTelemetry(2);
+  JsonDocument validationProbe = valid;
+  check(normalizeHallReadings(validationProbe), "valid six-channel analog readings satisfy the gateway schema");
+  std::string analogJson; serializeJson(valid, analogJson);
+  JsonDocument parsedProbe;
+  check(solarJson(parsedProbe, reinterpret_cast<const uint8_t *>(analogJson.data()), analogJson.size()),
+        "analog arrays fit the shared MQTT JSON parser limits");
+  receive(valid); JsonDocument data = output();
+  check(nodes[0].seq == 2 && data["hall_mode"] == "analog" && data["hall_analog"][0]["raw"] == 2000 &&
+        data["hall_analog"][0]["mv"] == 1600, "raw ADC counts and measured millivolts pass through unchanged");
+  for (unsigned side = 0; side < 6; ++side)
+    check(data["halls"][side].isNull(), "uncalibrated or unsupported Hall input remains unknown rather than clear");
+  check(data["hall_analog"][3]["status"] == "adc2_unsupported" &&
+        data["hall_analog"][4]["status"] == "no_adc" && data["hall_analog"][5]["raw"].isNull(),
+        "unsupported analog pins preserve their explicit reasons and null values");
+
+  valid = analogTelemetry(3); valid["hall_valid_mask"] = 1; valid["hall_mask"] = 1;
+  valid["hall_baseline_mv"][0] = 1500; receive(valid); data = output();
+  check(data["halls"][0] == true && data["halls"][1].isNull() && nodes[0].seq == 3,
+        "only a calibrated valid analog side can report a detected magnet");
+  valid["seq"] = 4; valid["hall_mask"] = 0; receive(valid); data = output();
+  check(data["halls"][0] == false && data["halls"][1].isNull(),
+        "known clear is distinguished from unavailable analog presence");
+  valid = analogTelemetry(5); valid["hall_analog"][0]["raw"] = 0; valid["hall_analog"][0]["mv"] = 0;
+  valid["hall_analog"][1]["raw"] = 4095; valid["hall_analog"][1]["mv"] = 2500;
+  valid["hall_analog"][2]["status"] = "voltage_unavailable"; valid["hall_analog"][2]["mv"] = nullptr;
+  receive(valid); data = output();
+  check(data["hall_analog"][0]["raw"] == 0 && data["hall_analog"][0]["mv"] == 0 &&
+        data["hall_analog"][1]["raw"] == 4095 && data["hall_analog"][2]["raw"] == 2002 &&
+        data["hall_analog"][2]["mv"].isNull(), "zero, full-scale and raw-only samples remain visible without false presence");
+  valid = analogTelemetry(6); valid["hall_analog"][0]["raw"] = nullptr;
+  valid["hall_analog"][0]["mv"] = nullptr; valid["hall_analog"][0]["status"] = "read_error";
+  receive(valid); data = output();
+  check(nodes[0].seq == 6 && data["hall_analog"][0]["status"] == "read_error" && data["halls"][0].isNull(),
+        "ADC failure cannot retain an earlier sample or magnet claim");
+
+  auto reject = [&](const JsonDocument &doc, const char *description) {
+    const auto seq = nodes[0].seq, lastSeen = nodes[0].lastSeen;
+    const size_t count = Mock::published.size();
+    Mock::now += 1; receive(doc);
+    check(nodes[0].seq == seq && nodes[0].lastSeen == lastSeen && Mock::published.size() == count, description);
+  };
+  JsonDocument bad;
+  for (const char *field : {"hall_mode", "hall_valid_mask", "hall_analog", "hall_baseline_mv"}) {
+    bad = analogTelemetry(7); bad.remove(field);
+    reject(bad, "a partially specified analog schema cannot refresh live node state");
+  }
+  bad = analogTelemetry(7); bad["hall_mode"] = "guessed"; reject(bad, "unknown Hall measurement mode is rejected");
+  bad = analogTelemetry(7); bad["hall_mode"] = true; reject(bad, "Hall mode cannot be a boolean");
+  bad = analogTelemetry(7); bad["hall_valid_mask"] = true; reject(bad, "validity mask cannot be a JSON boolean");
+  bad = analogTelemetry(7); bad["hall_valid_mask"] = "0"; reject(bad, "validity mask cannot be a numeric string");
+  for (int mask : {-1, 64}) {
+    bad = analogTelemetry(7); bad["hall_valid_mask"] = mask; reject(bad, "validity mask is restricted to six bits");
+  }
+  bad = analogTelemetry(7); bad["hall_mask"] = 1; reject(bad, "unknown Hall sides cannot claim detected magnets or edge identities");
+  bad = analogTelemetry(7); bad["hall_analog"] = nullptr; reject(bad, "analog mode requires its six-channel measurements");
+  bad = analogTelemetry(7); bad["hall_analog"].remove(5); reject(bad, "analog data cannot omit a direction");
+  bad = analogTelemetry(7); bad["hall_analog"].as<JsonArray>().add(nullptr); reject(bad, "analog data cannot add a seventh direction");
+  bad = analogTelemetry(7); bad["hall_analog"][0] = nullptr; reject(bad, "every analog direction requires a status object");
+  bad = analogTelemetry(7); bad["hall_baseline_mv"] = nullptr; reject(bad, "analog baselines must cover all six directions");
+  bad = analogTelemetry(7); bad["hall_baseline_mv"].remove(5); reject(bad, "baseline list cannot omit an entry");
+  bad = analogTelemetry(7); bad["hall_baseline_mv"].as<JsonArray>().add(nullptr); reject(bad, "baseline list cannot add an entry");
+  for (const char *field : {"raw", "mv", "status"}) {
+    bad = analogTelemetry(7); bad["hall_analog"][0].remove(field); reject(bad, "analog sample fields must be explicit");
+  }
+  for (const char *field : {"raw", "mv"}) {
+    bad = analogTelemetry(7); bad["hall_analog"][0][field] = true; reject(bad, "analog numbers cannot be JSON booleans");
+    bad = analogTelemetry(7); bad["hall_analog"][0][field] = "1000"; reject(bad, "analog numbers cannot be numeric strings");
+    bad = analogTelemetry(7); bad["hall_analog"][0][field] = -1; reject(bad, "analog values cannot be negative");
+    bad = analogTelemetry(7); bad["hall_analog"][0][field] = 1.5; reject(bad, "raw counts and millivolts must be integers");
+  }
+  bad = analogTelemetry(7); bad["hall_analog"][0]["raw"] = 4096; reject(bad, "ADC counts must fit twelve bits");
+  bad = analogTelemetry(7); bad["hall_analog"][0]["mv"] = 3301; reject(bad, "Hall voltage is bounded to the configured 3.3V interface");
+  bad = analogTelemetry(7); bad["hall_analog"][0]["status"] = "estimated"; reject(bad, "unknown analog status is rejected");
+  bad = analogTelemetry(7); bad["hall_analog"][0]["status"] = "voltage_unavailable"; reject(bad, "unavailable voltage cannot contain a measured value");
+  for (const char *status : {"no_adc", "adc2_unsupported", "read_error"}) {
+    bad = analogTelemetry(7); bad["hall_analog"][0]["status"] = status; reject(bad, "unsupported or failed inputs cannot contain numeric samples");
+    bad["hall_analog"][0]["raw"] = nullptr; reject(bad, "unsupported voltage cannot be disguised as a real zero");
+  }
+  bad = analogTelemetry(7); bad["hall_baseline_mv"][0] = true; reject(bad, "baseline cannot be a boolean");
+  bad = analogTelemetry(7); bad["hall_baseline_mv"][0] = "1500"; reject(bad, "baseline cannot be a numeric string");
+  for (int baseline : {-1, 3301}) {
+    bad = analogTelemetry(7); bad["hall_baseline_mv"][0] = baseline; reject(bad, "baseline is an explicit supported voltage or null");
+  }
+  bad = analogTelemetry(7); bad["hall_valid_mask"] = 1; reject(bad, "analog presence requires a configured baseline");
+  for (int raw : {0, 4095}) {
+    bad = analogTelemetry(7); bad["hall_valid_mask"] = 1; bad["hall_baseline_mv"][0] = 1500;
+    bad["hall_analog"][0]["raw"] = raw; reject(bad, "saturated raw readings cannot establish Hall presence");
+  }
+  bad = analogTelemetry(7); bad["hall_valid_mask"] = 1; bad["hall_baseline_mv"][0] = 1500;
+  bad["hall_analog"][0]["status"] = "voltage_unavailable"; bad["hall_analog"][0]["mv"] = nullptr;
+  reject(bad, "missing voltage conversion cannot establish Hall presence");
+  bad = analogTelemetry(7); bad["hall_mode"] = "digital"; bad["hall_valid_mask"] = 63;
+  reject(bad, "digital mode cannot carry analog values");
+  bad["hall_analog"] = nullptr; bad["hall_baseline_mv"] = nullptr; bad["hall_valid_mask"] = 0;
+  reject(bad, "digital mode must supply all six known switch states");
+  bad["hall_valid_mask"] = 63; receive(bad); data = output();
+  check(nodes[0].seq == 7 && data["hall_mode"] == "digital" && data["halls"][0] == false,
+        "explicit digital mode stays compatible with legacy switch firmware");
+
+  JsonDocument six = identityTelemetry(8); six["hall_mode"] = "analog";
+  six["hall_mask"] = six["hall_valid_mask"] = 63;
+  JsonArray samples = six["hall_analog"].to<JsonArray>(), baselines = six["hall_baseline_mv"].to<JsonArray>();
+  for (unsigned side = 0; side < 6; ++side) {
+    JsonObject sample = samples.add<JsonObject>(); sample["raw"] = 4094; sample["mv"] = 2499; sample["status"] = "ok";
+    baselines.add(1650);
+    JsonObject peer = six["edge_neighbors"][side].to<JsonObject>();
+    peer["id"] = side + 2; peer["side"] = 5-side; peer["boot_id"] = UINT32_MAX;
+    char mac[18]; snprintf(mac, sizeof(mac), "02:00:00:AA:00:%02u", side+2); peer["mac"] = mac; peer["age_ms"] = 2999;
+  }
+  receive(six); JsonDocument complete = output();
+  check(nodes[0].seq == 8 && complete["hall_analog"].size() == 6 && complete["edge_neighbors"][5]["id"] == 7,
+        "complete analog readings and all six calibrated neighbor claims survive forwarding");
+  check(measureJson(complete) <= MC::MAX_FRAME && Mock::published.back().payload.size() == measureJson(complete),
+        "full six-sensor and six-neighbor JSON fits the existing 2048-byte transport bound");
+}
 int main() {
   try {
 #if defined(SOLAR_TEST_INVALID_CAPACITY)
@@ -337,7 +478,7 @@ int main() {
     Mock::now += APConfig::RESTART_MS; loop();
     check(Mock::apStarts == 0, "AP retries do not bypass credential validation");
 #else
-    startTests(); brokerFailureTests(); lostApTests(); rolloverTests(); capacityFailureTests(); telemetryAndAckTests(); eightNodeTests(); edgeIdentityTests();
+    startTests(); brokerFailureTests(); lostApTests(); rolloverTests(); capacityFailureTests(); telemetryAndAckTests(); eightNodeTests(); edgeIdentityTests(); analogHallTests();
 #endif
     std::cout << "MQTT AP gateway behavior passed: " << checks << " checks\n";
   } catch (const std::exception &error) {

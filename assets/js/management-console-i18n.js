@@ -5,6 +5,19 @@
     // A missing third column means the original is already Traditional Chinese.
     // Keep protocol names, units, account IDs and hardware payloads unchanged.
     const CONSOLE_TRANSLATIONS = `
+Browser storage is unavailable; settings could not be saved.|Browser storage is unavailable; settings could not be saved.|瀏覽器儲存空間無法使用；設定未儲存。
+Browser storage is unavailable; the password was not changed.|Browser storage is unavailable; the password was not changed.|瀏覽器儲存空間無法使用；密碼未變更。
+Signed in for this tab; browser session storage is unavailable.|Signed in for this tab; browser session storage is unavailable.|已登入此分頁；瀏覽器工作階段儲存空間無法使用。
+To update the default password in another copy, download the updated JavaScript and replace assets/js/management-console.js.|To update the default password in another copy, download the updated JavaScript and replace assets/js/management-console.js.|若要更新另一份控制台的預設密碼，請下載更新的 JavaScript 並替換 assets/js/management-console.js。
+Download updated JavaScript|Download updated JavaScript|下載更新的 JavaScript
+Could not locate the account in the JavaScript source.|Could not locate the account in the JavaScript source.|無法在 JavaScript 原始碼中找到此帳號。
+Downloaded JavaScript with the updated default password.|Downloaded JavaScript with the updated default password.|已下載含更新預設密碼的 JavaScript。
+Could not download JavaScript. Serve the console over local HTTP and try again.|Could not download JavaScript. Serve the console over local HTTP and try again.|無法下載 JavaScript。請透過本機 HTTP 開啟控制台後再試。
+Live nodes are discovered automatically from gateway telemetry.|Live nodes are discovered automatically from gateway telemetry.|即時節點會根據網關遙測資料自動加入。
+Enter two integer coordinates and a two-digit hexadecimal MAC suffix.|Enter two integer coordinates and a two-digit hexadecimal MAC suffix.|請輸入兩個整數座標，以及兩位十六進位的 MAC 尾碼。
+Module coordinates must be between -127 and 127.|Module coordinates must be between -127 and 127.|模組座標必須介於 -127 與 127 之間。
+This MAC address already belongs to another module.|This MAC address already belongs to another module.|此 MAC 位址已屬於另一個模組。
+傳送硬體指令|Send hardware command
 Standby (UNO R4 AP)|Standby (UNO R4 AP)|待機（UNO R4 AP）
 BASE 基站 (UNO R4 AP 網關)|Base Station (UNO R4 AP Gateway)|基站（UNO R4 AP 網關）
 Gateway RX|Gateway RX|網關接收
@@ -594,7 +607,45 @@ Simulation|Simulation|模擬模式
 stale|stale|逾時
 資料來源：|Data Source:
 Hall D0–D5：|Hall D0–D5:|霍爾感測 D0–D5：
+Analog Hall readings|Analog Hall readings|類比霍爾讀數
+Raw ADC|Raw ADC|原始 ADC 數值
+Pin|Pin|接腳
+Voltage|Voltage|電壓
+Measurement status|Measurement status|測量狀態
+Measured|Measured|已測量
+Baseline:|Baseline:|基準電壓：
+Presence:|Presence:|磁鐵偵測：
+Not configured|Not configured|尚未設定
+UNKNOWN|UNKNOWN|未知
+Live ADC samples|Live ADC samples|即時 ADC 讀數
+Last ADC readings; not current|Last ADC readings; not current|最後的 ADC 讀數；目前無即時資料
+Demo ADC samples; not a sensor reading|Demo ADC samples; not a sensor reading|示範 ADC 數據；並非感測器讀數
+Voltage calibration unavailable|Voltage calibration unavailable|無可用電壓校準資料
+No ADC on this pin|No ADC on this pin|此接腳不支援 ADC
+ADC2 unsupported on ESP32-C3|ADC2 unsupported on ESP32-C3|ESP32-C3 不支援可靠的 ADC2 讀取
+ADC read error|ADC read error|ADC 讀取錯誤
+ADC saturated; voltage may be clipped|ADC saturated; voltage may be clipped|ADC 已飽和；電壓讀數可能受限
+Hall presence unknown; check analog setup|Hall presence unknown; check analog setup|磁鐵偵測狀態未知；請檢查類比設定
+Invalid analog Hall data; readings unavailable.|Invalid analog Hall data; readings unavailable.|類比霍爾資料無效；無可用讀數。
+Raw ADC counts and calibrated voltage are not calibrated magnetic-field strength. Unknown presence cannot be used for pairing.|Raw ADC counts and calibrated voltage are not calibrated magnetic-field strength. Unknown presence cannot be used for pairing.|原始 ADC 數值與校準電壓不代表已校準的磁場強度。未知的磁鐵偵測狀態不能用於配對。
+Hall presence is unavailable or changed. Check the analog baseline and restart pairing.|Hall presence is unavailable or changed. Check the analog baseline and restart pairing.|磁鐵偵測狀態無法使用或已變更。請檢查類比基準電壓，然後重新配對。
 Neighbor detection:|Neighbor detection:|鄰接模組偵測：
+Neighbor inferred from ADC changes|Neighbor inferred from ADC changes|由 ADC 變化推定的鄰接模組
+Keep the edges separated for live readings, then attach one pair. ADC pairing is automatic.|Keep the edges separated for live readings, then attach one pair. ADC pairing is automatic.|保持邊緣分開並等待即時讀數，然後連接一對。ADC 配對會自動進行。
+ADC changes detected. Keep the two edges attached while the detection window finishes.|ADC changes detected. Keep the two edges attached while the detection window finishes.|已偵測到 ADC 變化。請保持兩條邊連接，等待偵測時限結束。
+No matching ADC change arrived on a second module. Detach the edges and try again.|No matching ADC change arrived on a second module. Detach the edges and try again.|第二個模組未出現對應的 ADC 變化。請分開邊緣後再試。
+Pairings are saved only in this browser. After reloading, reconnect ADC pairs from separated readings; reconfirm digital pairs.|Pairings are saved only in this browser. After reloading, reconnect ADC pairs from separated readings; reconfirm digital pairs.|配對只儲存在此瀏覽器。重新載入後，請先分開再連接 ADC 配對；數位配對則需重新確認。
+Neighbor pairing created from simultaneous ADC changes.|Neighbor pairing created from simultaneous ADC changes.|已根據同步 ADC 變化建立鄰接配對。
+Raw ADC counts and calibrated voltage are not calibrated magnetic-field strength. Live raw ADC changes can be used for neighbor pairing.|Raw ADC counts and calibrated voltage are not calibrated magnetic-field strength. Live raw ADC changes can be used for neighbor pairing.|原始 ADC 數值與校準電壓不代表已校準的磁場強度。即時原始 ADC 變化可用於鄰接配對。
+Analog neighbors are inferred from simultaneous ADC changes. Connect one pair at a time and check module labels. Display positions are configured coordinates.|Analog neighbors are inferred from simultaneous ADC changes. Connect one pair at a time and check module labels. Display positions are configured coordinates.|類比鄰接模組由同步 ADC 變化推定。每次只連接一對，並核對模組標籤。畫面位置使用預先設定的座標。
+Analog modules pair automatically when exactly two edges on different modules show sustained raw ADC changes within 1.5 seconds.|Analog modules pair automatically when exactly two edges on different modules show sustained raw ADC changes within 1.5 seconds.|當不同模組的兩條邊在 1.5 秒內出現持續的原始 ADC 變化時，類比模組會自動配對。
+Connect the gateway and keep the target edges separated while live readings arrive.|Connect the gateway and keep the target edges separated while live readings arrive.|連接網關，保持目標邊緣分開，並等待即時讀數。
+Attach one pair of edges. Keep all other connections unchanged.|Attach one pair of edges. Keep all other connections unchanged.|連接一對邊緣。保持所有其他連接不變。
+The neighbor link appears automatically after the detection window. Digital Hall switches still use Start pairing and Confirm pairing.|The neighbor link appears automatically after the detection window. Digital Hall switches still use Start pairing and Confirm pairing.|偵測時限結束後會自動顯示鄰接連線。數位霍爾開關仍使用「開始配對」及「確認配對」。
+ADC detection threshold: 120 counts. D0–D2 support analog readings on XIAO ESP32-C3. To capture new separated readings, detach the target edges and select Start pairing.|ADC detection threshold: 120 counts. D0–D2 support analog readings on XIAO ESP32-C3. To capture new separated readings, detach the target edges and select Start pairing.|ADC 偵測門檻：120。XIAO ESP32-C3 的 D0–D2 支援類比讀數。若要重新擷取分開時的讀數，請分開目標邊緣，再選取「開始配對」。
+Neighbor pairings|Neighbor pairings|鄰接配對記錄
+No neighbor pairings yet.|No neighbor pairings yet.|尚無鄰接配對記錄。
+ADC pairing infers a connection from correlated measurements. Moving an unrelated magnet can also trigger it. Connect one pair at a time and check the module labels. A saved ADC link needs a new separated reading after reloading or reconnecting.|ADC pairing infers a connection from correlated measurements. Moving an unrelated magnet can also trigger it. Connect one pair at a time and check the module labels. A saved ADC link needs a new separated reading after reloading or reconnecting.|ADC 配對根據相關讀數推定連接，移動其他磁鐵也可能觸發。請每次只連接一對並核對模組標籤。重新載入或連線後，已儲存的 ADC 配對需要新的分開讀數。
 Pair neighbors|Pair neighbors|配對鄰接模組
 Guided pairing available|Guided pairing available|可使用引導配對
 Detected; use guided pairing|Detected; use guided pairing|已偵測；請使用引導配對
@@ -761,6 +812,10 @@ Number of hexagons:|Number of hexagons:|六角模組數量：
 Generate a honeycomb|Generate a honeycomb|產生蜂窩陣列
 Find a stroke path|Find a stroke path|尋找一筆畫路徑
 Honeycomb connection graph|Honeycomb connection graph|蜂窩連接圖
+Click a module to enable or disable it. On the diagram, use the arrow keys to select a module, then Enter or Space to toggle it.|Click a module to enable or disable it. On the diagram, use the arrow keys to select a module, then Enter or Space to toggle it.|點擊模組以啟用或停用。在圖中使用方向鍵選取模組，再按 Enter 或空白鍵切換狀態。
+no modules generated|no modules generated|尚未產生模組
+module enabled|module enabled|模組已啟用
+module disabled|module disabled|模組已停用
 selected module|selected module|已選取模組
 Number of unique connection paths:|Number of unique connection paths:|連接路徑數量：
 Number of enabled hexagons:|Number of enabled hexagons:|啟用模組數量：
@@ -778,6 +833,7 @@ Enabled modules outside this path:|Enabled modules outside this path:|未納入�
 No complete stroke path exists for the enabled modules. Try enabling a neighbouring module or changing the array.|No complete stroke path exists for the enabled modules. Try enabling a neighbouring module or changing the array.|啟用模組之間找不到完整的一筆畫路徑。請啟用相鄰模組或變更陣列配置後再試。
 Please enable at least one hexagon first!|Please enable at least one hexagon first!|請先啟用至少一個六角模組！
 Please enter number between 1 to 20!|Please enter number between 1 to 20!|請輸入 1 至 20 之間的數量！
+Please enter a whole number from 1 to 20!|Please enter a whole number from 1 to 20!|請輸入 1 至 20 之間的整數！
 Please generate honeycomb first!|Please generate honeycomb first!|請先產生蜂窩陣列！
 Please enable at least one hexagon by clicking on it!|Please enable at least one hexagon by clicking on it!|請先選取並啟用至少一個六角模組！
 無法找到一筆畫路徑！|No single-stroke path found!

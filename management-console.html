@@ -486,21 +486,21 @@
             <div class="panel" style="border-left:4px solid var(--accent-on); cursor:pointer"
               onclick="filterAlerts('info'); showToast('已篩選 INFO 等級通知')">
               <div class="panel-title">INFO 一般通知 <span class="expand-icon">🔍</span></div>
-              <div
+              <div data-alert-count="info"
                 style="font-family:var(--font-tech); font-size:36px; color:var(--accent-on); text-align:center; padding:10px 0">
-                24</div>
+                2</div>
             </div>
             <div class="panel" style="border-left:4px solid var(--accent-warning); cursor:pointer"
               onclick="filterAlerts('warning'); showToast('已篩選 WARNING 等級通知')">
               <div class="panel-title">WARNING 警告 <span class="expand-icon">🔍</span></div>
-              <div
+              <div data-alert-count="warning"
                 style="font-family:var(--font-tech); font-size:36px; color:var(--accent-warning); text-align:center; padding:10px 0">
-                3</div>
+                2</div>
             </div>
             <div class="panel" style="border-left:4px solid var(--accent-off); cursor:pointer"
               onclick="filterAlerts('danger'); showToast('已篩選 DANGER 等級通知')">
               <div class="panel-title">DANGER 危險 <span class="expand-icon">🔍</span></div>
-              <div
+              <div data-alert-count="danger"
                 style="font-family:var(--font-tech); font-size:36px; color:var(--accent-off); text-align:center; padding:10px 0">
                 1</div>
             </div>
@@ -515,6 +515,7 @@
                 <button class="toolbar-btn" onclick="ackAllAlerts()">✓ 全部確認</button>
               </div>
             </div>
+            <div class="alert-list">
             <div class="alert-item danger" onclick="ackAlert(this, 'DANGER 面板過熱')" style="cursor:pointer">
               <div class="alert-header"><span class="alert-type">● DANGER 面板過熱</span><span class="alert-time">2026-08-15
                   14:32:05</span></div>
@@ -544,6 +545,7 @@
                   06:00:00</span></div>
               <div class="alert-msg">示範通知：控制台已載入，等待 UNO R4 AP 網關連線。</div>
               <div class="alert-device">System: Generation System v2.4.1</div>
+            </div>
             </div>
           </div>
         </section>
@@ -789,11 +791,11 @@
     </div>
   </div>
 
-  <script src="assets/js/hall-neighbor-pairing.js"></script>
-  <script src="assets/js/management-console.js"></script>
-  <script src="assets/js/management-console-i18n.js"></script>
+  <script src="assets/js/hall-neighbor-pairing.js?v=20261113"></script>
+  <script src="assets/js/management-console.js?v=20261113"></script>
+  <script src="assets/js/management-console-i18n.js?v=20261113"></script>
   <script src="assets/js/vendor/lucide.min.js"></script>
-  <script src="assets/js/console-workspace.js"></script>
+  <script src="assets/js/console-workspace.js?v=20261113"></script>
 </body>
 
 </html>

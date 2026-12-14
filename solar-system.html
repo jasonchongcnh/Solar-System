@@ -98,18 +98,19 @@
         
         <div class="controls">
             <label for="hexagonCount">Number of hexagons:</label>
-            <input type="number" id="hexagonCount" min="1" max="20" value="7">
+            <input type="number" id="hexagonCount" min="1" max="20" step="1" value="7" required>
             <button id="generateBtn"><span data-icon="grid-3x3"></span>Generate a honeycomb</button>
             <button id="solveBtn"><span data-icon="route"></span>Find a stroke path</button>
             <button id="clearBtn"><span data-icon="rotate-ccw"></span>Clear</button>
         </div>
         
+        <p id="canvasHelp" class="canvas-help">Click a module to enable or disable it. On the diagram, use the arrow keys to select a module, then Enter or Space to toggle it.</p>
         <div id="hexagonGrid">
-            <canvas id="canvas" width="800" height="600" role="img" aria-label="Honeycomb connection graph" tabindex="0"></canvas>
+            <canvas id="canvas" width="800" height="600" role="img" aria-label="Honeycomb connection graph" aria-describedby="canvasHelp" tabindex="0"></canvas>
         </div>
         
         <div class="stats" role="status" aria-live="polite">
-            <p id="pathCount">Number of unique connection paths: 0</p>
+            <p id="pathCount">Number of enabled hexagons: 0</p>
             <p id="pathInfo">Path information: Not yet calculated</p>
             <p id="pathSequence" hidden></p>
             <p id="pathOmitted" hidden></p>
@@ -130,6 +131,8 @@
         let displayedPath = null;
         let pathAnimationTimers = [];
         let pathAnimationVersion = 0;
+        let pathAnimationProgress = 0;
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
         let focusedHexIndex = 0;
         let sceneTransform = { scale: 1, x: 0, y: 0 };
 
@@ -137,6 +140,24 @@
             pathAnimationVersion++;
             pathAnimationTimers.forEach(clearTimeout);
             pathAnimationTimers = [];
+        }
+
+        function resetPath() {
+            cancelPathAnimation();
+            displayedPath = null;
+            pathAnimationProgress = 0;
+        }
+
+        function updateModuleCount() {
+            document.getElementById('pathCount').textContent = `Number of enabled hexagons: ${hexagons.filter(hex => hex.enabled).length}`;
+        }
+
+        function updateCanvasDescription() {
+            const selected = hexagons[focusedHexIndex];
+            const description = selected
+                ? `Honeycomb connection graph, selected module ${selected.id}, ${selected.enabled ? 'module enabled' : 'module disabled'}`
+                : 'Honeycomb connection graph, no modules generated';
+            canvas.setAttribute('aria-label', labText(description));
         }
 
         function updatePathInfo(message, isError = false, isPartial = false) {
@@ -158,8 +179,7 @@
         }
 
         function showPathError(message) {
-            displayedPath = null;
-            cancelPathAnimation();
+            resetPath();
             drawHexagonGrid();
             updatePathInfo(message, true);
             alert(labText(message));
@@ -214,7 +234,6 @@
                 const palette = getComputedStyle(document.documentElement);
                 ctx.strokeStyle = palette.getPropertyValue(focused ? '--accent-purple' : '--text-secondary').trim();
                 ctx.lineWidth = focused ? 3 : 2;
-                ctx.stroke();
                 
                 // 根據啟用狀態填充不同顏色
                 if (this.enabled) {
@@ -224,6 +243,10 @@
                     ctx.fillStyle = palette.getPropertyValue('--lab-disabled').trim();
                     ctx.fill();
                 }
+                // Fill first so the module outline and keyboard focus remain visible.
+                ctx.lineCap = 'butt';
+                ctx.lineJoin = 'miter';
+                ctx.stroke();
                 
                 ctx.fillStyle = palette.getPropertyValue('--text-secondary').trim();
                 ctx.font = '12px Arial';
@@ -282,8 +305,10 @@
         }
         
         function generateHexagonGrid(count) {
-            cancelPathAnimation();
-            displayedPath = null;
+            if (!Number.isInteger(count) || count < 1 || count > 20) {
+                throw new RangeError('Array Lab supports an integer count from 1 to 20.');
+            }
+            resetPath();
             focusedHexIndex = 0;
             hexagons = [];
             edges = [];
@@ -418,7 +443,7 @@
             }
             
             // Convert axial coordinates to pixel positions
-            // For flat-top hexagons that share edges perfectly
+            // Pointy-top hexagons share sides at these axial offsets.
             const hexWidth = hexSize * Math.sqrt(3);
             const hexHeight = hexSize * 1.5;
             
@@ -435,6 +460,7 @@
         }
         
         function processEdges() {
+            edges = [];
             let allEdges = [];
             hexagons.forEach(hex => {
                 hex.edges.forEach((edge, idx) => {
@@ -500,15 +526,8 @@
             });
         }
         
-        function canDrawEulerPath() {
-            return hexagons.length > 0;
-        }
-        
-        function countUniquePaths() {
-            return Math.max(0, hexagons.length - 1);
-        }
-        
         function drawHexagonGrid() {
+            updateCanvasDescription();
             ctx.setTransform(1, 0, 0, 1, 0, 0);
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             if (hexagons.length) {
@@ -526,25 +545,7 @@
         }
         
         function drawEulerPath(path) {
-            cancelPathAnimation();
-            if (!path?.length) return;
-            if (path.length === 1) {
-                const hex = hexagons.find(module => module.id === path[0] && module.enabled);
-                if (!hex) return;
-                ctx.beginPath();
-                ctx.arc(hex.centerX, hex.centerY, 20, 0, Math.PI * 2);
-                ctx.fillStyle = 'white';
-                ctx.fill();
-                ctx.strokeStyle = '#333';
-                ctx.lineWidth = 2;
-                ctx.stroke();
-                ctx.fillStyle = '#333';
-                ctx.font = 'bold 12px Arial';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillText('S:1', hex.centerX, hex.centerY);
-                return;
-            }
+            if (!path?.length || path.some(id => !hexagons.find(hex => hex.id === id)?.enabled)) return;
 
             // 繪製箭頭的輔助函數
             function drawArrow(fromX, fromY, toX, toY, color) {
@@ -569,104 +570,91 @@
                 ctx.stroke();
             }
 
-            let delay = 0;
-            const animationStep = 100;
-            const animationVersion = pathAnimationVersion;
+            const visibleSegments = Math.min(pathAnimationProgress, path.length - 1);
+            const dark = document.documentElement.dataset.theme === 'dark';
+            for (let i = 0; i < visibleSegments; i++) {
+                const from = hexagons.find(hex => hex.id === path[i]);
+                const to = hexagons.find(hex => hex.id === path[i + 1]);
+                const color = `hsl(${i * 360 / path.length}, 75%, ${dark ? 68 : 35}%)`;
+                ctx.beginPath();
+                ctx.moveTo(from.centerX, from.centerY);
+                ctx.lineTo(to.centerX, to.centerY);
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 5;
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                ctx.stroke();
+                drawArrow(from.centerX, from.centerY, to.centerX, to.centerY, color);
+            }
 
-            // 繪製路徑
-            for (let i = 0; i < path.length - 1; i++) {
+            // Render all markers last, so later segments cannot cross out earlier labels.
+            const loopComplete = path.length > 1 && path[0] === path.at(-1) && visibleSegments === path.length - 1;
+            const marked = new Set();
+            for (let i = 0; i <= visibleSegments; i++) {
+                if (marked.has(path[i])) continue;
+                marked.add(path[i]);
+                const hex = hexagons.find(module => module.id === path[i]);
+                ctx.beginPath();
+                ctx.arc(hex.centerX, hex.centerY, 20, 0, Math.PI * 2);
+                ctx.fillStyle = 'white';
+                ctx.fill();
+                ctx.strokeStyle = '#333';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.fillStyle = '#333';
+                ctx.font = 'bold 12px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(i === 0 && loopComplete ? `S:1/${path.length}` : `S:${i + 1}`, hex.centerX, hex.centerY);
+            }
+        }
+
+        function startPathAnimation() {
+            cancelPathAnimation();
+            const path = displayedPath;
+            if (!path?.length) return;
+            pathAnimationProgress = reducedMotion.matches ? path.length - 1 : 0;
+            drawHexagonGrid();
+            if (reducedMotion.matches) return;
+            const version = pathAnimationVersion;
+            for (let step = 1; step < path.length; step++) {
                 const timer = setTimeout(() => {
-                    // A module may have been disabled while this route was animating.
-                    // Never paint a stale segment or one that uses a disabled module.
-                    if (animationVersion !== pathAnimationVersion || displayedPath !== path) return;
-                    const hex1 = hexagons.find(h => h.id === path[i]);
-                    const hex2 = hexagons.find(h => h.id === path[i+1]);
-                    
-                    if (hex1?.enabled && hex2?.enabled) {
-                        const hue = (i * 360 / path.length) % 360;
-                        const color = `hsl(${hue}, 100%, 50%)`;
-
-                        // 繪製連接線
-                        ctx.beginPath();
-                        ctx.moveTo(hex1.centerX, hex1.centerY);
-                        ctx.lineTo(hex2.centerX, hex2.centerY);
-                        
-                        ctx.strokeStyle = color;
-                        ctx.lineWidth = 5;
-                        ctx.lineCap = 'round';
-                        ctx.lineJoin = 'round';
-                        ctx.stroke();
-
-                        // 繪製方向箭頭
-                        drawArrow(hex1.centerX, hex1.centerY, hex2.centerX, hex2.centerY, color);
-
-                        // --- 確保圓圈與序號繪製在最上層 ---
-                        
-                        // 繪製點 (起點/當前點)
-                        ctx.fillStyle = 'white';
-                        ctx.beginPath();
-                        ctx.arc(hex1.centerX, hex1.centerY, 20, 0, Math.PI * 2);
-                        ctx.fill();
-                        ctx.strokeStyle = '#333';
-                        ctx.lineWidth = 2;
-                        ctx.stroke();
-
-                        // 繪製序號
-                        ctx.fillStyle = '#333';
-                        ctx.font = 'bold 12px Arial';
-                        ctx.textAlign = 'center';
-                        ctx.textBaseline = 'middle';
-                        ctx.fillText(`S:${i + 1}`, hex1.centerX, hex1.centerY);
-
-                        // 如果是最後一段，也要繪製最後一個點
-                        if (i === path.length - 2) {
-                            ctx.fillStyle = 'white';
-                            ctx.beginPath();
-                            ctx.arc(hex2.centerX, hex2.centerY, 20, 0, Math.PI * 2);
-                            ctx.fill();
-                            ctx.strokeStyle = '#333';
-                            ctx.lineWidth = 2;
-                            ctx.stroke();
-                            
-                            ctx.fillStyle = '#333';
-                            // 如果回到起點，顯示組合序號（如 S:1/8）
-                            if (path[0] === path[path.length - 1]) {
-                                ctx.fillText(`S:1/${i + 2}`, hex2.centerX, hex2.centerY);
-                            } else {
-                                ctx.fillText(`S:${i + 2}`, hex2.centerX, hex2.centerY);
-                            }
-                        }
-                    }
-                }, delay);
+                    pathAnimationTimers = pathAnimationTimers.filter(id => id !== timer);
+                    if (version !== pathAnimationVersion || displayedPath !== path) return;
+                    pathAnimationProgress = step;
+                    drawHexagonGrid();
+                }, step * 100);
                 pathAnimationTimers.push(timer);
-                
-                delay += animationStep;
             }
         }
         
         document.getElementById('generateBtn').addEventListener('click', function() {
-            const count = parseInt(document.getElementById('hexagonCount').value);
+            const countInput = document.getElementById('hexagonCount');
+            const count = countInput.valueAsNumber;
             if (!Number.isInteger(count) || count < 1 || count > 20) {
-                alert(labText('Please enter number between 1 to 20!'));
+                countInput.setAttribute('aria-invalid', 'true');
+                updatePathInfo('Please enter a whole number from 1 to 20!', true);
+                alert(labText('Please enter a whole number from 1 to 20!'));
                 return;
             }
+            countInput.removeAttribute('aria-invalid');
             
             generateHexagonGrid(count);
             drawHexagonGrid();
             
-            document.getElementById('pathCount').textContent = `Number of unique connection paths: ${countUniquePaths()}`;
-            updatePathInfo(canDrawEulerPath() ? 'Can draw connecting path' : "Can't draw path");
+            updateModuleCount();
+            updatePathInfo('Not yet calculated');
         });
         
         document.getElementById('solveBtn').addEventListener('click', function() {
             if (hexagons.length === 0) {
-                alert(labText('Please generate honeycomb first!'));
+                showPathError('Please generate honeycomb first!');
                 return;
             }
             
             const enabledHexagons = hexagons.filter(hex => hex.enabled);
             if (enabledHexagons.length === 0) {
-                alert(labText('Please enable at least one hexagon by clicking on it!'));
+                showPathError('Please enable at least one hexagon by clicking on it!');
                 return;
             }
             
@@ -674,7 +662,7 @@
             const containsOnlyEnabledModules = path?.every(id => hexagons.find(hex => hex.id === id)?.enabled);
             if (path && containsOnlyEnabledModules) {
                 displayedPath = path;
-                drawHexagonGrid();
+                startPathAnimation();
                 const covered = new Set(path);
                 const omitted = enabledHexagons.filter(hex => !covered.has(hex.id));
                 const summary = `Maximum connected stroke path: ${covered.size} / ${enabledHexagons.length} enabled modules.`;
@@ -693,16 +681,16 @@
         });
         
         document.getElementById('clearBtn').addEventListener('click', function() {
-            cancelPathAnimation();
-            displayedPath = null;
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            resetPath();
             hexagons = [];
             edges = [];
             graph = {};
             paths = [];
+            focusedHexIndex = 0;
+            sceneTransform = { scale: 1, x: 0, y: 0 };
+            drawHexagonGrid();
             
-            document.getElementById('pathCount').textContent = 'Number of unique connection paths: 0';
+            updateModuleCount();
             updatePathInfo('Not yet calculated');
         });
         
@@ -726,11 +714,10 @@
             const hex = hexagons[focusedHexIndex];
             if (!hex) return;
             hex.toggleEnabled();
-            cancelPathAnimation();
-            displayedPath = null;
+            resetPath();
             drawHexagonGrid();
             const enabledCount = hexagons.filter(h => h.enabled).length;
-            document.getElementById('pathCount').textContent = `Number of enabled hexagons: ${enabledCount}`;
+            updateModuleCount();
             updatePathInfo(enabledCount ? 'Not yet calculated' : 'No hexagons enabled');
         }
 
@@ -741,7 +728,6 @@
                 toggleSelectedHexagon();
             } else {
                 focusedHexIndex = (focusedHexIndex + (['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1) + hexagons.length) % hexagons.length;
-                canvas.setAttribute('aria-label', `Honeycomb connection graph, selected module ${hexagons[focusedHexIndex].id}`);
                 drawHexagonGrid();
             }
         });
@@ -749,22 +735,24 @@
         canvas.addEventListener('blur', drawHexagonGrid);
         window.addEventListener('solar-theme-change', drawHexagonGrid);
         window.addEventListener('solar-language-change', drawHexagonGrid);
+        reducedMotion.addEventListener('change', event => {
+            if (!event.matches || !displayedPath) return;
+            cancelPathAnimation();
+            pathAnimationProgress = displayedPath.length - 1;
+            drawHexagonGrid();
+        });
 
         // 添加窗口調整事件處理
         window.addEventListener('resize', function() {
             resizeCanvas();
         });
         
-        window.onload = function() {
-            // 初始化畫布大小
-            resizeCanvas();
-            
-            generateHexagonGrid(7);
-            drawHexagonGrid();
-            
-            document.getElementById('pathCount').textContent = `Number of enabled hexagons: ${hexagons.filter(hex => hex.enabled).length}`;
-            updatePathInfo('Not yet calculated');
-        };
+        // The controls and canvas already exist; initialize before accepting interaction.
+        resizeCanvas();
+        generateHexagonGrid(7);
+        drawHexagonGrid();
+        updateModuleCount();
+        updatePathInfo('Not yet calculated');
     </script>
     <script src="assets/js/management-console-i18n.js"></script>
 </body>

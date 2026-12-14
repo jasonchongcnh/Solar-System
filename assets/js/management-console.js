@@ -47,6 +47,8 @@
     const TELEMETRY_SOURCE_SIM = 'simulation';
     const TELEMETRY_SOURCE_LIVE = 'live';
     const deviceTelemetry = new Map();
+    const telemetrySequences = new Map();
+    const hardwareAlertStates = new Map();
     const powerLogEntries = [];
     const DEFAULT_DEVICE_LAYOUT = [
       [0, 0], [1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1], [2, -1]
@@ -219,6 +221,8 @@
     function generateDefault() {
       if (hardwareSessionStarted) return;
       clearCanvas();
+      deviceIds = DEFAULT_DEVICE_LAYOUT.map((_, index) => index + 1);
+      deviceCount = deviceIds.length;
       const size = arrayModuleSize();
       DEFAULT_DEVICE_LAYOUT.forEach((p, i) => {
         const hex = new Hexagon(i + 1, p[0], p[1], size);
@@ -516,7 +520,7 @@
       syncTelemetryFromHexagons({ preserveLastReport: true });
       const records = getDeviceRecords();
       const total = records.length || hexagons.length;
-      const active = records.filter(r => r.status === 'online' && !isRecordStale(r)).length;
+      const active = records.filter(r => r.status === 'online' && r.enabled !== false && !isRecordStale(r)).length;
       const offline = records.filter(r => r.status === 'offline' || isRecordStale(r)).length;
       const idle = Math.max(0, total - active - offline);
       document.getElementById('statTotal').textContent = total || (hardwareSessionStarted ? '0' : '8');
@@ -553,7 +557,50 @@
       return bytes.some(Boolean) && !(bytes[0] & 1) ? value.toUpperCase() : null;
     }
 
-    function readNeighborPayload(data) {
+    function readHallPayload(data) {
+      const hallMask = Number.isInteger(data.hall_mask) && data.hall_mask >= 0 && data.hall_mask <= 63 ? data.hall_mask : null;
+      const fields = ['hall_mode', 'hall_valid_mask', 'hall_analog', 'hall_baseline_mv'];
+      const supplied = fields.filter(field => Object.prototype.hasOwnProperty.call(data, field)).length;
+      const invalid = { hallMode: 'invalid', hallMask: null, hallValidMask: 0, hallAnalog: null, hallBaselineMv: null, halls: Array(6).fill(null) };
+      if (!supplied) return {
+        hallMode: 'digital', hallMask, hallValidMask: hallMask === null ? 0 : 63,
+        hallAnalog: null, hallBaselineMv: null,
+        halls: hallMask === null ? null : Array.from({ length: 6 }, (_, side) => Boolean(hallMask & (1 << side)))
+      };
+      if (supplied !== fields.length || hallMask === null || !['analog', 'digital'].includes(data.hall_mode)
+        || !Number.isInteger(data.hall_valid_mask) || data.hall_valid_mask < 0 || data.hall_valid_mask > 63
+        || (hallMask & ~data.hall_valid_mask)) return invalid;
+      if (data.hall_mode === 'digital') {
+        if (data.hall_valid_mask !== 63 || data.hall_analog !== null || data.hall_baseline_mv !== null) return invalid;
+        return { hallMode: 'digital', hallMask, hallValidMask: 63, hallAnalog: null, hallBaselineMv: null,
+          halls: Array.from({ length: 6 }, (_, side) => Boolean(hallMask & (1 << side))) };
+      }
+      if (!Array.isArray(data.hall_analog) || data.hall_analog.length !== 6
+        || !Array.isArray(data.hall_baseline_mv) || data.hall_baseline_mv.length !== 6) return invalid;
+      const analog = [], baselines = [];
+      const inRange = (value, maximum) => Number.isInteger(value) && value >= 0 && value <= maximum;
+      for (let side = 0; side < 6; side++) {
+        const reading = data.hall_analog[side], baseline = data.hall_baseline_mv[side];
+        if (!reading || typeof reading !== 'object' || Array.isArray(reading)
+          || !['ok', 'voltage_unavailable', 'no_adc', 'adc2_unsupported', 'read_error'].includes(reading.status)
+          || (baseline !== null && !inRange(baseline, 3300))) return invalid;
+        if (reading.status === 'ok') {
+          if (!inRange(reading.raw, 4095) || !inRange(reading.mv, 3300)) return invalid;
+        } else if (reading.status === 'voltage_unavailable') {
+          if (!inRange(reading.raw, 4095) || reading.mv !== null) return invalid;
+        } else if (reading.raw !== null || reading.mv !== null) return invalid;
+        if ((data.hall_valid_mask & (1 << side)) && (reading.status !== 'ok' || baseline === null
+          || reading.raw === 0 || reading.raw === 4095)) return invalid;
+        analog.push({ raw: reading.raw, mv: reading.mv, status: reading.status });
+        baselines.push(baseline);
+      }
+      return {
+        hallMode: 'analog', hallMask, hallValidMask: data.hall_valid_mask, hallAnalog: analog, hallBaselineMv: baselines,
+        halls: Array.from({ length: 6 }, (_, side) => data.hall_valid_mask & (1 << side) ? Boolean(hallMask & (1 << side)) : null)
+      };
+    }
+
+    function readNeighborPayload(data, hallValidMask = 63) {
       const missing = data.neighbor_detection === undefined && data.edge_neighbors === undefined;
       const unavailable = { neighborDetection: missing ? 'unavailable' : 'invalid', edgeNeighbors: null };
       if (!['disabled', 'ready', 'hardware_error'].includes(data.neighbor_detection)
@@ -564,7 +611,8 @@
       for (const entry of data.edge_neighbors) {
         if (entry === null) { neighbors.push(null); continue; }
         if (data.neighbor_detection !== 'ready' || !Number.isInteger(data.hall_mask)
-          || !(data.hall_mask & (1 << neighbors.length)) || !entry || typeof entry !== 'object' || Array.isArray(entry)
+          || !(data.hall_mask & (1 << neighbors.length)) || !(hallValidMask & (1 << neighbors.length))
+          || !entry || typeof entry !== 'object' || Array.isArray(entry)
           || !Number.isInteger(entry.id) || entry.id < 1 || entry.id > 8 || entry.id === data.id
           || !Number.isInteger(entry.side) || entry.side < 0 || entry.side > 5
           || !validNeighborUint(entry.boot_id, true) || !normalizedNeighborMac(entry.mac)
@@ -595,6 +643,7 @@
       if (record.status === 'offline') return state('offline', 'Node offline');
       if (isRecordStale(record)) return state('stale', 'Node telemetry stale');
       if (!record.halls) return state('unavailable', 'Hall data unavailable');
+      if (record.halls[side] === null) return state('unavailable', 'Hall presence unknown; check analog setup');
       if (!record.halls[side]) return state('clear', 'clear');
       if (record.neighborDetection === 'disabled') return state('disabled', 'Detected; use guided pairing');
       if (record.neighborDetection === 'hardware_error') return state('hardware_error', 'Detected; identity hardware error');
@@ -612,6 +661,7 @@
         return state('conflict', 'Identity conflict', neighbor);
       }
       if (peer.neighborDetection !== 'ready' || !peer.halls) return state('waiting_peer', 'Waiting for peer confirmation', neighbor);
+      if (peer.halls[neighbor.side] === null) return state('unavailable', 'Hall presence unknown; check analog setup', neighbor);
       if (!peer.halls[neighbor.side]) return state('conflict', 'Hall state conflict', neighbor);
       const reciprocal = peer.edgeNeighbors?.[neighbor.side];
       if (!reciprocal) return state('waiting_peer', 'Waiting for peer confirmation', neighbor);
@@ -630,8 +680,39 @@
       const conflictsWithAutomatic = peerAutomatic.kind === 'confirmed'
         && (peerAutomatic.neighbor.id !== id || peerAutomatic.neighbor.side !== side);
       const kind = conflictsWithAutomatic ? 'pairing_required' : paired.kind;
-      return { ...paired, kind, label: kind === 'paired' ? 'Paired by operator; Hall active'
+      return { ...paired, kind, label: kind === 'paired'
+        ? paired.method === 'adc' ? 'Neighbor inferred from ADC changes' : 'Paired by operator; Hall active'
         : guidedPairingStorageFailed ? 'Pairing inactive; confirm again' : 'Saved pairing; confirm again' };
+    }
+
+    function renderHallAnalogDetails(record) {
+      if (record.source !== TELEMETRY_SOURCE_LIVE) return '';
+      if (record.hallMode === 'invalid') return '<p data-hall-analog-error>Invalid analog Hall data; readings unavailable.</p>';
+      if (record.hallMode !== 'analog' || !record.hallAnalog) return '';
+      const current = isHardwareConnected && record.status !== 'offline' && record.hallSampleCurrent === true && record.pairingEligible !== false
+        && record.lastReport && Date.now() - record.lastReport < NEIGHBOR_IDENTITY_TIMEOUT_MS;
+      const statusLabels = {
+        ok: 'Measured', voltage_unavailable: 'Voltage calibration unavailable',
+        no_adc: 'No ADC on this pin', adc2_unsupported: 'ADC2 unsupported on ESP32-C3', read_error: 'ADC read error'
+      };
+      const rows = record.hallAnalog.map((reading, side) => {
+        const baseline = record.hallBaselineMv[side];
+        const raw = reading.raw === null ? '--' : String(reading.raw);
+        const voltage = reading.mv === null ? '--' : `${reading.mv} mV (${(reading.mv / 1000).toFixed(3)} V)`;
+        const saturated = reading.raw === 0 || reading.raw === 4095;
+        const presence = record.halls[side] === null ? 'UNKNOWN' : record.halls[side] ? 'DETECTED' : 'clear';
+        return `<tr data-hall-analog-side="${side}"><th scope="row">D${side}</th>
+          <td data-hall-raw>${raw}</td><td data-hall-voltage>${voltage}</td>
+          <td><span>${statusLabels[reading.status]}</span>${saturated ? '<br><span>ADC saturated; voltage may be clipped</span>' : ''}<br>
+          <small><span>Baseline:</span> ${baseline === null ? '<span>Not configured</span>' : `${baseline} mV`} · <span>Presence:</span> <span>${presence}</span></small></td></tr>`;
+      }).join('');
+      return `<div style="margin:12px 0" data-hall-analog>
+        <b style="color:var(--accent-on)">Analog Hall readings</b><br>
+        <small data-hall-sample-state>${record.pairingEligible === false ? 'Demo ADC samples; not a sensor reading' : current ? 'Live ADC samples' : 'Last ADC readings; not current'}</small>
+        <div style="overflow-x:auto"><table style="width:100%;font-size:11px;text-align:left;border-spacing:8px 5px">
+          <thead><tr><th>Pin</th><th>Raw ADC</th><th>Voltage</th><th>Measurement status</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <small>Raw ADC counts and calibrated voltage are not calibrated magnetic-field strength. Live raw ADC changes can be used for neighbor pairing.</small>
+      </div>`;
     }
 
     function renderNeighborDetails(id) {
@@ -647,10 +728,11 @@
         const destination = state.neighbor ? ` → HEX-${String(state.neighbor.id).padStart(2, '0')} D${state.neighbor.side}` : '';
         return `<div data-neighbor-side="${side}" data-neighbor-state="${state.kind}">D${side}${destination} · <span>${state.label}</span></div>`;
       }).join('');
-      return `<b style="color:var(--accent-on)">Hall D0–D5：</b>${record.halls ? record.halls.map((active, side) => `D${side}: ${active ? 'DETECTED' : 'clear'}`).join(' · ') : '--'}<br>
+      return `<b style="color:var(--accent-on)">Hall D0–D5：</b>${record.halls ? record.halls.map((active, side) => `D${side}: ${active === null ? 'UNKNOWN' : active ? 'DETECTED' : 'clear'}`).join(' · ') : '--'}<br>
+        ${renderHallAnalogDetails(record)}
         <b style="color:var(--accent-on)">Neighbor detection:</b> <span>${readiness}</span>
         <div style="margin:6px 0" aria-live="polite">${rows}</div>
-        <small>Guided pairings are checked by the operator and monitored by Hall sensors. Automatic confirmation requires optional edge identity hardware. Display positions are configured coordinates.</small>`;
+        <small>Analog neighbors are inferred from simultaneous ADC changes. Connect one pair at a time and check module labels. Display positions are configured coordinates.</small>`;
     }
 
     function refreshNeighborDetails() {
@@ -680,7 +762,7 @@
         const saved = raw && raw.length <= 16384 ? JSON.parse(raw) : null;
         if (saved?.version === 1 && Array.isArray(saved.links) && saved.links.length <= 24) savedLinks = saved.links;
       } catch (_) { guidedPairingStorageFailed = true; }
-      guidedPairingEngine = HallNeighborPairing.create({ savedLinks, freshMs: 3000, settleMs: 1500, sessionMs: 60000 });
+      guidedPairingEngine = HallNeighborPairing.create({ savedLinks, autoAnalog: true, freshMs: 10000, settleMs: 1500, sessionMs: 60000 });
       return guidedPairingEngine;
     }
 
@@ -694,7 +776,14 @@
     }
 
     function updateGuidedPairing() {
-      getGuidedPairingEngine()?.update(guidedPairingRecords(), guidedPairingConnected(), Date.now());
+      const engine = getGuidedPairingEngine();
+      if (!engine) return;
+      engine.update(guidedPairingRecords(), guidedPairingConnected(), Date.now());
+      const events = engine.drainEvents?.() || [];
+      if (events.some(event => event.type === 'paired')) {
+        saveGuidedPairings();
+        showToast('Neighbor pairing created from simultaneous ADC changes.');
+      }
     }
 
     function saveGuidedPairings() {
@@ -711,6 +800,10 @@
     function guidedPairingReason(reason) {
       return {
         waiting_for_two_edges: 'Attach exactly one pair of module edges.',
+        waiting_for_adc_changes: 'Keep the edges separated for live readings, then attach one pair. ADC pairing is automatic.',
+        adc_collecting: 'ADC changes detected. Keep the two edges attached while the detection window finishes.',
+        adc_no_match: 'No matching ADC change arrived on a second module. Detach the edges and try again.',
+        adc_paired: 'Neighbor pairing created from simultaneous ADC changes.',
         settling: 'Two edges detected; keep them attached while readings settle.',
         awaiting_confirmation: 'Check both physical module labels, then confirm this pairing.',
         gateway_disconnected: 'Connect a real USB or WebSocket gateway before pairing.',
@@ -719,6 +812,7 @@
         module_identity_changed: 'A module identity changed. Check the physical labels again.',
         node_restarted: 'A module restarted. Check the physical labels again.',
         hall_cleared: 'An edge detached. Check the labels and reconfirm before using this pairing.',
+        hall_unavailable: 'Hall presence is unavailable or changed. Check the analog baseline and restart pairing.',
         unexpected_node: 'The set of modules changed. Restart pairing with all modules online.',
         too_many_edges: 'More than two edges changed. Detach the target pair and restart.',
         same_module_edges: 'Both changed edges belong to one module. Detach them and restart.',
@@ -744,8 +838,9 @@
       if (!checkPermission('control', 'Pair neighbors')) return;
       if (!getGuidedPairingEngine()) { showToast('Guided pairing is unavailable. Reload the console.'); return; }
       openModal('Pair neighbors', `<div id="guidedPairingDialog" style="font-size:13px;line-height:1.7">
-        <p>Use the existing Hall sensors to pair modules one connection at a time. Check the physical module labels before confirming; Hall sensors cannot read a module ID.</p>
-        <ol style="padding-left:20px"><li>Keep all modules online. Detach the two target edges, then select Start pairing.</li><li>Attach exactly one pair of edges and keep all other connections unchanged.</li><li>Check the two module labels shown below, then select Confirm pairing.</li></ol>
+        <p>Analog modules pair automatically when exactly two edges on different modules show sustained raw ADC changes within 1.5 seconds.</p>
+        <ol style="padding-left:20px"><li>Connect the gateway and keep the target edges separated while live readings arrive.</li><li>Attach one pair of edges. Keep all other connections unchanged.</li><li>The neighbor link appears automatically after the detection window. Digital Hall switches still use Start pairing and Confirm pairing.</li></ol>
+        <p style="font-size:12px">ADC detection threshold: 120 counts. D0–D2 support analog readings on XIAO ESP32-C3. To capture new separated readings, detach the target edges and select Start pairing.</p>
         <div style="padding:12px;border:1px solid var(--border-cyan);border-radius:6px">
           <div id="guidedPairingStatus" role="status" aria-live="polite"></div>
           <strong id="guidedPairingCandidate" style="display:block;margin:8px 0"></strong>
@@ -755,10 +850,10 @@
             <button type="button" class="toolbar-btn" id="btnCancelGuidedPairing" onclick="cancelGuidedPairing()">Cancel pending pairing</button>
           </div>
         </div>
-        <h3 style="font-size:14px;margin:18px 0 8px">Operator pairings</h3>
+        <h3 style="font-size:14px;margin:18px 0 8px">Neighbor pairings</h3>
         <div id="guidedPairingLinks"></div>
         <p id="guidedPairingStorage" style="font-size:12px;color:var(--text-secondary)"></p>
-        <small>Pairings are confirmed by the operator. Detaching, rebooting, stale data or a lost gateway connection requires explicit reconfirmation. A quick swap between telemetry reports may go undetected; always check the module labels after rearranging the array.</small>
+        <small>ADC pairing infers a connection from correlated measurements. Moving an unrelated magnet can also trigger it. Connect one pair at a time and check the module labels. A saved ADC link needs a new separated reading after reloading or reconnecting.</small>
       </div>`, '<button type="button" class="toolbar-btn" onclick="closeModal()">關閉</button>');
       updateGuidedPairing();
       refreshGuidedPairingDialog();
@@ -797,19 +892,20 @@
           list.appendChild(row);
         }
         setText(row.querySelector('[data-pairing-endpoints]'), `${pairingEndpointLabel(link.a)} ↔ ${pairingEndpointLabel(link.b)}`);
-        setText(row.querySelector('[data-pairing-confidence]'), link.active ? 'Paired by operator; Hall active'
+        setText(row.querySelector('[data-pairing-confidence]'), link.active
+          ? link.method === 'adc' ? 'Neighbor inferred from ADC changes' : 'Paired by operator; Hall active'
           : guidedPairingStorageFailed ? 'Pairing inactive; confirm again' : 'Saved pairing; confirm again');
         setText(row.querySelector('[data-pairing-reason]'), link.active ? '' : guidedPairingReason(link.reason));
       });
       if (!links.length && !list.querySelector('[data-link-id="empty"]')) {
         const empty = document.createElement('p');
         empty.dataset.linkId = 'empty';
-        empty.textContent = 'No operator pairings yet.';
+        empty.textContent = 'No neighbor pairings yet.';
         list.appendChild(empty);
       }
       setText(document.getElementById('guidedPairingStorage'), guidedPairingStorageFailed
         ? 'Browser storage is unavailable; changes are only active for this session.'
-        : 'Pairings are saved only in this browser. Reloading requires checking the labels and reconfirming.');
+        : 'Pairings are saved only in this browser. After reloading, reconnect ADC pairs from separated readings; reconfirm digital pairs.');
     }
 
     function startGuidedPairing() {
@@ -860,11 +956,14 @@
       deviceTelemetry.clear();
       activePeerNodes.clear();
       powerLogEntries.length = 0;
+      hardwareAlertStates.clear();
+      document.querySelector('#page-alerts .alert-list')?.replaceChildren();
       deviceIds = [];
       deviceCount = 0;
       hexagons = [];
       edges = [];
       hexPaths = [];
+      updateNotificationBadge();
       updateStats();
       buildDeviceTable();
       buildPowerLog();
@@ -1020,7 +1119,7 @@
     function updatePowerSummaryUI() {
       const records = getDeviceRecords();
       if (hardwareSessionStarted) {
-        const measured = records.filter(r => !isRecordStale(r) && hasMeasurement(r, 'power'));
+        const measured = records.filter(r => r.status !== 'offline' && !isRecordStale(r) && hasMeasurement(r, 'power'));
         setText('#metricCurrentOutput', measured.length ? `${measured.reduce((sum, r) => sum + r.power, 0).toFixed(1)} W` : '--');
         ['#metricPeakLoad', '#metricPowerLog', '#metricPowerToday', '#metricPowerWeek', '#metricPowerMonth', '#metricCarbonReduction'].forEach(selector => setText(selector, '--'));
         const progress = document.getElementById('metricOutputProgress');
@@ -1098,7 +1197,10 @@
         // A new transport session needs fresh identity reports from both endpoints.
         // Retain Hall readings for reference, but never reuse a pre-disconnect claim.
         deviceTelemetry.forEach(record => {
-          if (record.source === TELEMETRY_SOURCE_LIVE) record.edgeNeighbors = null;
+          if (record.source === TELEMETRY_SOURCE_LIVE) {
+            record.edgeNeighbors = null;
+            record.hallSampleCurrent = false;
+          }
         });
       }
       isHardwareConnected = connected;
@@ -1310,7 +1412,7 @@
       <p style="margin-bottom:12px">連接 UNO R4 AP 的 MQTT 中繼服務或舊版 ESP32 WebSocket 網關。</p>
       <div class="settings-group">
         <label class="settings-label">WebSocket URL</label>
-        <input class="settings-input" id="modalWsUrlInput" value="${currentWs}">
+        <input class="settings-input" id="modalWsUrlInput" value="${escapeHtml(currentWs)}">
       </div>
       <div style="font-size:11px; color:var(--text-muted); background:rgba(0,229,200,0.05); padding:10px; border-radius:4px; border:1px solid rgba(0,229,200,0.2)">
         💡 <b>連線提示：</b><br>
@@ -1420,23 +1522,23 @@
 
     // ------------------- 指令發送 (Web -> gateway -> MQTT nodes) -------------------
     async function sendHardwareCommand(cmdObj) {
+      if (!cmdObj || typeof cmdObj !== 'object' || Array.isArray(cmdObj) || typeof cmdObj.cmd !== 'string') return false;
+      if (cmdObj.cmd !== 'ping' && !checkPermission('control', '傳送硬體指令')) return false;
       if (hardwareSessionStarted && (cmdObj.cmd === 'set_power' || cmdObj.cmd === 'all_power')) {
         const targets = cmdObj.cmd === 'set_power' ? [deviceTelemetry.get(cmdObj.id)] : getDeviceRecords();
-        if (!targets.length || targets.some(record => !record?.powerControlAvailable || isRecordStale(record))) {
+        if (!targets.length || targets.some(record => !record?.powerControlAvailable || record.status === 'offline' || isRecordStale(record))) {
           showToast('Power control unavailable: configure a relay output in the node firmware first.');
           appendTerminalLog('err', '[ERR] Power command blocked: no confirmed relay output or stale node.');
           return false;
         }
       }
       const line = JSON.stringify(cmdObj) + "\n";
-      hardwareTxCount++;
-      updateBaseStationUI();
-
-      appendTerminalLog('tx', `TX: ${line.trim()}`);
-
       if (serialWriter) {
         try {
           await serialWriter.write(new TextEncoder().encode(line));
+          hardwareTxCount++;
+          updateBaseStationUI();
+          appendTerminalLog('tx', `TX: ${line.trim()}`);
           return true;
         } catch (e) {
           console.warn('Serial write error:', e);
@@ -1447,6 +1549,9 @@
       else if (wsClient && wsClient.readyState === WebSocket.OPEN) {
         try {
           wsClient.send(line);
+          hardwareTxCount++;
+          updateBaseStationUI();
+          appendTerminalLog('tx', `TX: ${line.trim()}`);
           return true;
         } catch (e) {
           console.warn('WebSocket send error:', e);
@@ -1460,7 +1565,24 @@
     }
 
     // ------------------- 遙測封包解析 (MQTT nodes -> gateway -> Web) -------------------
+    function acceptTelemetrySequence(data, demo) {
+      if (demo) return !telemetrySequences.has(data.id);
+      const previous = telemetrySequences.get(data.id);
+      if (data.boot_id === undefined && data.seq === undefined) return !previous;
+      const address = normalizedNeighborMac(data.mac);
+      if (!address || !validNeighborUint(data.boot_id, true) || !validNeighborUint(data.seq)) return false;
+      const identity = `${address}/${data.boot_id}`;
+      if (previous?.retired.has(identity)) return false;
+      if (previous?.identity === identity && ((data.seq - previous.sequence) | 0) <= 0) return false;
+      const retired = previous?.retired || new Set();
+      if (previous && previous.identity !== identity) retired.add(previous.identity);
+      telemetrySequences.set(data.id, { identity, sequence: data.seq, retired });
+      return true;
+    }
+
     function parseHardwarePacket(rawLine, options = {}) {
+      if (typeof rawLine !== 'string' || rawLine.length > 4096) return;
+      if (options.demo === true && hardwareSessionStarted) return;
       rawLine = rawLine.trim();
       if (!rawLine) return;
 
@@ -1468,27 +1590,37 @@
 
       try {
         const data = JSON.parse(rawLine);
-        if (!data || typeof data !== 'object' || typeof data.type !== 'string') return;
+        if (!data || typeof data !== 'object' || Array.isArray(data)
+          || !['telemetry', 'node_status', 'heartbeat', 'ready', 'pong', 'tx_ack', 'tx_pending', 'cmd_error', 'error'].includes(data.type)) return;
         if (data.type === 'telemetry' && (!Number.isInteger(data.id) || data.id < 1 || data.id > 255)) {
           appendTerminalLog('err', '[ERR] Ignored telemetry with invalid node ID.');
           return;
         }
-        hardwareRxCount++;
-        lastHardwarePacketTime = Date.now();
-        if (isHardwareConnected && document.getElementById('baseConnBadge')?.classList.contains('stale')) {
-          setHardwareConnected(true, document.getElementById('baseEndpointLabel')?.dataset.endpointLabel);
+        if (data.type === 'telemetry') {
+          if (data.status !== undefined && !['online', 'offline', 'warning'].includes(data.status)) return;
+          if (!acceptTelemetrySequence(data, options.demo === true)) return;
         }
-
-        if (!isHardwareConnected) {
-          setHardwareConnected(true, 'Gateway (Active Stream)');
+        if (data.type === 'node_status' && (!Number.isInteger(data.id) || data.id < 1 || data.id > 255
+          || !['online', 'offline'].includes(data.status))) return;
+        if (data.type === 'heartbeat' && (!Number.isFinite(data.uptime) || data.uptime < 0
+          || (data.last_rx_ago_ms !== undefined && data.last_rx_ago_ms !== null
+            && (!Number.isFinite(data.last_rx_ago_ms) || data.last_rx_ago_ms < 0)))) return;
+        if (['ready', 'pong'].includes(data.type) && data.mac !== undefined && typeof data.mac !== 'string') return;
+        if (options.demo !== true) {
+          hardwareRxCount++;
+          lastHardwarePacketTime = Date.now();
+          if (isHardwareConnected && document.getElementById('baseConnBadge')?.classList.contains('stale')) {
+            setHardwareConnected(true, document.getElementById('baseEndpointLabel')?.dataset.endpointLabel);
+          }
+          if (!isHardwareConnected) setHardwareConnected(true, 'Gateway (Active Stream)');
         }
 
         if (data.type === 'telemetry') {
           let hex = hexagons.find(h => h.id === data.id);
-          const hallMask = Number.isInteger(data.hall_mask) && data.hall_mask >= 0 && data.hall_mask <= 63 ? data.hall_mask : null;
+          const hallPayload = readHallPayload(data);
           const telemetry = updateTelemetryRecord(data.id, {
-            q: data.q,
-            r: data.r,
+            q: numberOr(data.q, deviceTelemetry.get(data.id)?.q ?? deviceCoordinates(data.id).q),
+            r: numberOr(data.r, deviceTelemetry.get(data.id)?.r ?? deviceCoordinates(data.id).r),
             voltage: data.voltage,
             current: data.current,
             power: data.power,
@@ -1497,23 +1629,21 @@
             enabled: data.enabled !== undefined ? data.enabled : true,
             mac: data.mac,
             status: data.status,
-            hallMask,
-            halls: hallMask === null ? null : Array.from({ length: 6 }, (_, i) => Boolean(hallMask & (1 << i))),
             configBits: Number.isInteger(data.config_bits) && data.config_bits >= 0 && data.config_bits <= 7 ? data.config_bits : null,
             powerControlAvailable: data.power_control_available === true,
             uptime: data.uptime,
             sequence: data.seq,
             bootId: data.boot_id
-          }, TELEMETRY_SOURCE_LIVE);
+          }, options.demo === true ? TELEMETRY_SOURCE_SIM : TELEMETRY_SOURCE_LIVE);
           // A missing Hall payload must not retain an earlier measurement.
-          telemetry.hallMask = hallMask;
-          telemetry.halls = hallMask === null ? null : Array.from({ length: 6 }, (_, i) => Boolean(hallMask & (1 << i)));
+          Object.assign(telemetry, hallPayload);
+          telemetry.hallSampleCurrent = hallPayload.hallMode === 'analog' && options.demo !== true;
           telemetry.configBits = Number.isInteger(data.config_bits) ? data.config_bits : null;
           telemetry.bootId = validNeighborUint(data.boot_id, true) ? data.boot_id : null;
           telemetry.sequence = validNeighborUint(data.seq) ? data.seq : null;
           telemetry.pairingEligible = options.demo !== true;
           // Missing or malformed identity data clears earlier claims; Hall presence cannot fill them in.
-          Object.assign(telemetry, readNeighborPayload(data));
+          Object.assign(telemetry, readNeighborPayload(data, telemetry.hallValidMask));
           if (!deviceIds.includes(data.id)) {
             deviceIds.push(data.id);
             deviceIds.sort((a, b) => a - b);
@@ -1537,10 +1667,14 @@
           activePeerNodes.set(data.id, Date.now());
           appendPowerLog(telemetry);
 
-          // 警報檢測 (過溫 / 電壓異常)
-          if (data.temp && data.temp > 60.0) {
+          // Notify once per alarm episode instead of flooding the DOM each second.
+          const alertType = hasMeasurement(telemetry, 'temp') && telemetry.temp > 60 ? 'temperature'
+            : hasMeasurement(telemetry, 'voltage') && (telemetry.voltage > 14.5 || telemetry.voltage < 9) ? 'voltage' : '';
+          const priorAlert = hardwareAlertStates.get(data.id);
+          hardwareAlertStates.set(data.id, alertType);
+          if (alertType === 'temperature' && priorAlert !== alertType) {
             triggerHardwareAlert('danger', `模組 HEX-${String(data.id).padStart(2, '0')} 面板過溫 ${data.temp}°C (超標 > 60°C)`, `HEX-${String(data.id).padStart(2, '0')}`);
-          } else if (data.voltage && (data.voltage > 14.5 || data.voltage < 9.0)) {
+          } else if (alertType === 'voltage' && priorAlert !== alertType) {
             triggerHardwareAlert('warning', `模組 HEX-${String(data.id).padStart(2, '0')} 輸出電壓異常: ${data.voltage}V (標準 12.0V)`, `HEX-${String(data.id).padStart(2, '0')}`);
           }
 
@@ -1554,6 +1688,7 @@
             const record = deviceTelemetry.get(data.id);
             if (record?.source === TELEMETRY_SOURCE_LIVE) {
               record.status = 'offline';
+              record.hallSampleCurrent = false;
               activePeerNodes.delete(data.id);
               buildDeviceTable();
               updateStats();
@@ -1588,7 +1723,7 @@
 
     // ------------------- 即時警報觸發 -------------------
     function triggerHardwareAlert(level, msg, deviceId) {
-      const alertList = document.querySelector('.alert-list');
+      const alertList = document.querySelector('#page-alerts .alert-list');
       if (!alertList) return;
 
       const now = new Date();
@@ -1596,6 +1731,8 @@
 
       const div = document.createElement('div');
       div.className = `alert-item ${level}`;
+      div.setAttribute('role', 'button');
+      div.tabIndex = 0;
       div.onclick = function () { ackAlert(this, msg); };
       div.innerHTML = `
     <div class="alert-left">
@@ -1733,6 +1870,8 @@
       apSecrets: { path: 'firmware/uno_r4_mqtt_gateway/AccessPointSecrets.example.h', label: 'AccessPointSecrets.example.h' },
       unoAccessPoint: { path: 'firmware/uno_r4_mqtt_gateway/UnoAccessPoint.h', label: 'UnoAccessPoint.h' },
       mqttNodeConfig: { path: 'firmware/esp32_mqtt_solar_node/NodeConfig.h', label: 'MQTT NodeConfig.h' },
+      mqttHallAnalog: { path: 'firmware/esp32_mqtt_solar_node/HallAnalog.h', label: 'HallAnalog.h' },
+      analogHallGuide: { path: 'firmware/HALL-ANALOG.md', label: 'Analog Hall readings' },
       mqttEdgeIdentity: { path: 'firmware/esp32_mqtt_solar_node/EdgeIdentity.h', label: 'EdgeIdentity.h' },
       mqttEdgeUart: { path: 'firmware/esp32_mqtt_solar_node/Sc16is752.h', label: 'Sc16is752.h' },
       neighborGuide: { path: 'firmware/NEIGHBOR-DETECTION.md', label: 'Neighbor detection wiring' },
@@ -1866,7 +2005,10 @@
     function saveConsoleSettings(settings = readConsoleSettingsFromUI()) {
       try {
         localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-      } catch (e) { }
+        saveConsoleSettings.persisted = true;
+      } catch (e) {
+        saveConsoleSettings.persisted = false;
+      }
       return settings;
     }
 
@@ -1918,20 +2060,26 @@
 
     // ==================== 通用 Toggle 切換（設定頁所有開關） ====================
     function toggleSwitch(el, label) {
+      if (el.id === 'newDevToggle') {
+        if (checkPermission('control', '新增裝置')) el.classList.toggle('active');
+        return;
+      }
       if (!checkPermission('all', '修改系統硬體與通訊設定 (限管理員)')) return;
       el.classList.toggle('active');
       const on = el.classList.contains('active');
       if (el.id === 'toggleWebPush' && on) requestWebPushPermission();
       saveConsoleSettings();
       updateNotificationBadge();
-      showToast((on ? '✓ 開啟 ' : '已關閉 ') + (label || '選項'));
+      showToast(saveConsoleSettings.persisted
+        ? (on ? '✓ 開啟 ' : '已關閉 ') + (label || '選項')
+        : 'Browser storage is unavailable; settings could not be saved.');
     }
 
     function handleSaveSettings() {
       if (!checkPermission('all', '儲存系統設定 (限管理員)')) return;
       const settings = saveConsoleSettings();
       if (settings.webPush) requestWebPushPermission();
-      showToast('✓ 系統設定已成功儲存');
+      showToast(saveConsoleSettings.persisted ? '✓ 系統設定已成功儲存' : 'Browser storage is unavailable; settings could not be saved.');
     }
 
     function textFromSelector(selector, fallback = '-') {
@@ -1950,6 +2098,10 @@
       return result;
     }
 
+    function localDateKey(date = new Date()) {
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    }
+
     function getActiveLanguage() {
       return (window.consoleI18n && window.consoleI18n.language) || document.documentElement.lang || 'zh-TW';
     }
@@ -1965,12 +2117,12 @@
       const chinese = isChineseLanguage(lang);
       const localize = value => window.consoleI18n?.translate(value, lang) || value;
       const records = getDeviceRecords();
-      const activeRecords = records.filter(r => r.status === 'online');
+      const activeRecords = records.filter(r => r.status === 'online' && r.enabled !== false && !isRecordStale(r));
       const total = records.length;
       const active = activeRecords.length;
-      const offline = records.filter(r => r.status === 'offline').length;
+      const offline = records.filter(r => r.status === 'offline' || isRecordStale(r)).length;
       const idle = Math.max(total - active - offline, 0);
-      const totalPower = records.filter(r => r.status !== 'offline').reduce((sum, r) => sum + r.power, 0);
+      const totalPower = records.filter(r => r.status !== 'offline' && !isRecordStale(r)).reduce((sum, r) => sum + r.power, 0);
       const peakLoad = Math.max(totalPower, ...powerLogEntries.map(e => e.power));
       const todayGeneration = powerLogEntries.reduce((sum, e) => sum + e.power, 0);
       const avgTemp = activeRecords.length
@@ -2001,7 +2153,7 @@
         packets: localize(textFromSelector('#netRxPackets', `${hardwareRxCount} pkts`)),
         txPackets: localize(`${hardwareTxCount} pkts`),
         weakSignal,
-        alerts: localize(`INFO 24 / WARNING ${records.filter(r => r.status === 'warning').length} / DANGER ${document.querySelectorAll('.alert-item.danger:not(.acked)').length}`),
+        alerts: localize(`INFO ${document.querySelectorAll('#page-alerts .alert-item:not(.warning):not(.danger):not(.acked)').length} / WARNING ${document.querySelectorAll('#page-alerts .alert-item.warning:not(.acked)').length} / DANGER ${document.querySelectorAll('#page-alerts .alert-item.danger:not(.acked)').length}`),
         recommendation: weakSignal > 0
           ? (chinese ? '建議檢查 Wi-Fi 訊號較弱的節點，並確認 UNO 熱點覆蓋範圍。' : 'Inspect nodes with weak Wi-Fi signals and confirm UNO access point coverage.')
           : (chinese ? '系統運作正常，請維持例行監控。' : 'System is operating normally. Continue routine monitoring.')
@@ -2103,7 +2255,7 @@
       <div class="stat-card" style="margin:0"><span class="stat-label">運行裝置</span><span class="stat-value">${data.active}/${data.total}</span></div>
       <div class="stat-card" style="margin:0"><span class="stat-label">警報摘要</span><span class="stat-value" style="font-size:14px">${data.alerts}</span></div>
     </div>
-    <pre id="dailySummaryReportText" style="white-space:pre-wrap; max-height:360px; overflow:auto; padding:14px; border:1px solid rgba(0,229,200,0.2); border-radius:6px; background:rgba(0,0,0,0.28); color:var(--text-primary); font-family:var(--font-main); font-size:12px">${reportText}</pre>
+    <pre id="dailySummaryReportText" style="white-space:pre-wrap; max-height:360px; overflow:auto; padding:14px; border:1px solid rgba(0,229,200,0.2); border-radius:6px; background:rgba(0,0,0,0.28); color:var(--text-primary); font-family:var(--font-main); font-size:12px">${escapeHtml(reportText)}</pre>
   </div>`;
       const footer = `
     <button class="toolbar-btn" onclick="closeModal()">關閉</button>
@@ -2115,7 +2267,7 @@
     function downloadDailySummaryReport() {
       const lang = getActiveLanguage();
       const reportText = buildDailySummaryReportText(buildDailySummaryReportData(lang), lang);
-      const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const date = localDateKey().replace(/-/g, '');
       const blob = new Blob([reportText], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -2193,10 +2345,12 @@
     function runDailySummaryNotification(force = false) {
       const settings = loadConsoleSettings();
       if (!settings.dailySummary) return;
-      const today = new Date().toISOString().slice(0, 10);
-      const previous = localStorage.getItem(DAILY_SUMMARY_SENT_KEY);
+      const today = localDateKey();
+      let previous = runDailySummaryNotification.lastSent;
+      try { previous = localStorage.getItem(DAILY_SUMMARY_SENT_KEY) || previous; } catch {}
       if (!force && previous === today) return;
-      localStorage.setItem(DAILY_SUMMARY_SENT_KEY, today);
+      runDailySummaryNotification.lastSent = today;
+      try { localStorage.setItem(DAILY_SUMMARY_SENT_KEY, today); } catch {}
       const data = buildDailySummaryReportData();
       const chinese = isChineseLanguage();
       const title = chinese ? 'HEX Solar 每日摘要報告' : 'HEX Solar Daily Summary';
@@ -2217,15 +2371,15 @@
       const html = `<div style="font-size:13px; color:var(--text-secondary); line-height:1.7">
     <div class="settings-group">
       <label class="settings-label">收件人 Email</label>
-      <input class="settings-input" id="emailPreviewTo" value="${email.to}">
+      <input class="settings-input" id="emailPreviewTo" value="${escapeHtml(email.to)}">
     </div>
     <div class="settings-group">
       <label class="settings-label">Email 主旨</label>
-      <input class="settings-input" id="emailPreviewSubject" value="${email.subject}">
+      <input class="settings-input" id="emailPreviewSubject" value="${escapeHtml(email.subject)}">
     </div>
     <div class="settings-group" style="margin-bottom:0">
       <label class="settings-label">Email 內容</label>
-      <textarea id="emailPreviewBody" class="settings-input" style="height:260px; resize:vertical; line-height:1.5">${email.body}</textarea>
+      <textarea id="emailPreviewBody" class="settings-input" style="height:260px; resize:vertical; line-height:1.5">${escapeHtml(email.body)}</textarea>
     </div>
   </div>`;
       const footer = `
@@ -2277,7 +2431,7 @@
 
     // ==================== Modal 視窗 ====================
     function openModal(title, bodyHtml, footerHtml) {
-      getGuidedPairingEngine()?.cancel();
+      getGuidedPairingEngine()?.cancelGuided();
       if (!document.getElementById('modalRoot').classList.contains('active')) {
         modalReturnFocus = document.activeElement;
         const row = modalReturnFocus.closest('#deviceTableBody tr');
@@ -2301,7 +2455,7 @@
       });
     }
     function closeModal() {
-      getGuidedPairingEngine()?.cancel();
+      getGuidedPairingEngine()?.cancelGuided();
       document.getElementById('modalRoot').classList.remove('active');
       const loginVisible = !document.getElementById('loginOverlay').classList.contains('hidden');
       document.querySelector('.app-wrapper').inert = loginVisible;
@@ -2353,6 +2507,11 @@
       const badge = document.querySelector('.notification-badge');
       if (!badge) return;
       const count = document.querySelectorAll('#page-alerts .alert-item:not(.acked)').length;
+      document.querySelectorAll('[data-alert-count]').forEach(element => {
+        const level = element.dataset.alertCount;
+        const selector = level === 'info' ? ':not(.warning):not(.danger)' : `.${level}`;
+        element.textContent = document.querySelectorAll(`#page-alerts .alert-item${selector}:not(.acked)`).length;
+      });
       const label = window.consoleI18n?.translate('Notifications') || 'Notifications';
       badge.innerHTML = `<span data-icon="bell"></span><span>${escapeHtml(label)} (${count})</span>`;
       badge.setAttribute('aria-label', `${label} (${count})`);
@@ -2489,19 +2648,51 @@
     };
 
     let currentSession = null;
+    let memoryAuthSession = null;
+
+    function readAuthSession(storageName) {
+      try { return window[storageName].getItem('hex_solar_session'); } catch { return null; }
+    }
+
+    function clearStoredAuthSession(storageName) {
+      try { window[storageName].removeItem('hex_solar_session'); } catch {}
+    }
+
+    function storeAuthSession(sessionData, remember) {
+      memoryAuthSession = sessionData;
+      const primary = remember ? 'localStorage' : 'sessionStorage';
+      const secondary = remember ? 'sessionStorage' : 'localStorage';
+      let saved = false;
+      try { window[primary].setItem('hex_solar_session', sessionData); saved = true; } catch {}
+      clearStoredAuthSession(secondary);
+      if (!saved && remember) {
+        try { sessionStorage.setItem('hex_solar_session', sessionData); saved = true; } catch {}
+      }
+      return saved;
+    }
 
     function getStoredUsers() {
+      const users = Object.fromEntries(Object.entries(AUTH_USERS).map(([key, user]) => [key, { ...user, permissions: [...user.permissions] }]));
       try {
         const saved = localStorage.getItem('hex_solar_users_custom');
-        if (saved) return Object.assign({}, AUTH_USERS, JSON.parse(saved));
+        const overrides = saved ? JSON.parse(saved) : null;
+        if (overrides && typeof overrides === 'object' && !Array.isArray(overrides)) {
+          for (const key of Object.keys(users)) {
+            const override = overrides[key];
+            if (!override || typeof override !== 'object' || Array.isArray(override)) continue;
+            if (typeof override.passwordHash === 'string' && /^[a-f0-9]{64}$/i.test(override.passwordHash)) users[key].passwordHash = override.passwordHash.toLowerCase();
+            else if (typeof override.password === 'string' && override.password) users[key].password = override.password;
+          }
+        }
       } catch (e) { }
-      return AUTH_USERS;
+      return users;
     }
 
     function saveCustomUsers(users) {
       try {
         localStorage.setItem('hex_solar_users_custom', JSON.stringify(users));
-      } catch (e) { }
+        return true;
+      } catch (e) { return false; }
     }
 
     function hasPermission(action) {
@@ -2523,7 +2714,7 @@
 
     function initAuth() {
       try {
-        const savedSession = localStorage.getItem('hex_solar_session') || sessionStorage.getItem('hex_solar_session');
+        const savedSession = memoryAuthSession || readAuthSession('sessionStorage') || readAuthSession('localStorage');
         if (savedSession) {
           const parsed = JSON.parse(savedSession);
           const users = getStoredUsers();
@@ -2610,11 +2801,11 @@
         loginTime: currentSession.loginTime,
         remember: true
       });
-      localStorage.setItem('hex_solar_session', sessionData);
-      sessionStorage.removeItem('hex_solar_session');
+      const saved = storeAuthSession(sessionData, true);
+      currentSession.remember = saved;
 
       updateUserUI(currentSession.user);
-      showToast(`✓ 已成功切換為 [${u.name} (${u.roleTag || u.role})] 身分`);
+      showToast(saved ? `✓ 已成功切換為 [${u.name} (${u.roleTag || u.role})] 身分` : 'Signed in for this tab; browser session storage is unavailable.');
     }
 
     function openRoleSwitchPasswordModal(type) {
@@ -2717,6 +2908,7 @@
       const btn = document.getElementById('loginSubmitBtn');
       const errorBox = document.getElementById('loginErrorMsg');
       const card = document.getElementById('loginCard');
+      if (btn.disabled) return;
 
       if (!usernameInput || !passwordInput) {
         showLoginError('請輸入完整的使用者帳號與密碼');
@@ -2750,13 +2942,8 @@
             remember: remember
           });
 
-          if (remember) {
-            localStorage.setItem('hex_solar_session', sessionData);
-            sessionStorage.removeItem('hex_solar_session');
-          } else {
-            sessionStorage.setItem('hex_solar_session', sessionData);
-            localStorage.removeItem('hex_solar_session');
-          }
+          const saved = storeAuthSession(sessionData, remember);
+          currentSession.remember = remember && saved;
 
           updateUserUI(matchedUser);
           errorBox.classList.remove('active');
@@ -2768,7 +2955,7 @@
             btn.disabled = false;
             btn.innerHTML = `<span>⎆</span><span>VERIFY & LOGIN 驗證登入</span>`;
             btn.style.background = '';
-            showToast(`✓ 歡迎回來，${matchedUser.name} (${matchedUser.roleTag})`);
+            showToast(saved ? `✓ 歡迎回來，${matchedUser.name} (${matchedUser.roleTag})` : 'Signed in for this tab; browser session storage is unavailable.');
           }, 400);
         } else {
           // 登入失敗
@@ -2851,8 +3038,9 @@
     }
 
     function performLogout(isSwitch = false) {
-      localStorage.removeItem('hex_solar_session');
-      sessionStorage.removeItem('hex_solar_session');
+      memoryAuthSession = null;
+      clearStoredAuthSession('localStorage');
+      clearStoredAuthSession('sessionStorage');
       currentSession = null;
       closeModal();
       showLoginOverlay(false);
@@ -2959,6 +3147,7 @@
         return;
       }
       const oldHash = await hashPassword(oldPwd);
+      if (currentSession?.user !== user || !document.getElementById('modalOldPwd')) return;
       if (oldHash !== user.passwordHash && oldPwd !== user.password) {
         showToast('原密碼輸入不正確');
         return;
@@ -2973,11 +3162,15 @@
       }
 
       const newHash = await hashPassword(newPwd);
+      if (currentSession?.user !== user || !document.getElementById('modalOldPwd')) return;
       const users = getStoredUsers();
       if (users[user.username]) {
         users[user.username].passwordHash = newHash;
         delete users[user.username].password;
-        saveCustomUsers(users);
+        if (!saveCustomUsers(users)) {
+          showToast('Browser storage is unavailable; the password was not changed.');
+          return;
+        }
         if (currentSession && currentSession.user) {
           currentSession.user.passwordHash = newHash;
           delete currentSession.user.password;
@@ -2990,7 +3183,7 @@
     function openPasswordSavedModal(username, passwordHash) {
       const html = `<div style="font-size:13px; color:var(--text-secondary); line-height:1.8">
     <div style="margin-bottom:12px">密碼已更新並儲存在此瀏覽器。</div>
-    <div style="margin-bottom:12px">若要把新密碼寫入 HTML 預設值，請下載已更新的單檔 HTML。</div>
+    <div style="margin-bottom:12px">To update the default password in another copy, download the updated JavaScript and replace assets/js/management-console.js.</div>
     <div style="padding:10px; border:1px solid rgba(0,229,200,0.2); background:rgba(0,229,200,0.06); border-radius:6px">
       帳號：<b style="color:var(--accent-on)">${username}</b><br>
       儲存方式：加鹽雜湊密碼，不包含明文密碼
@@ -2998,7 +3191,7 @@
   </div>`;
       const footer = `
     <button class="toolbar-btn" onclick="closeModal()">關閉</button>
-    <button class="toolbar-btn primary" onclick="downloadHtmlWithPassword('${username}', '${passwordHash}')">下載已更新 HTML</button>
+    <button class="toolbar-btn primary" onclick="downloadHtmlWithPassword('${username}', '${passwordHash}')">Download updated JavaScript</button>
   `;
       openModal('🔑 密碼已更新', html, footer);
     }
@@ -3018,25 +3211,28 @@
 
     async function downloadHtmlWithPassword(username, passwordHash) {
       try {
-        let source = await getCurrentHtmlSource();
+        if (!Object.prototype.hasOwnProperty.call(AUTH_USERS, username) || typeof passwordHash !== 'string' || !/^[a-f0-9]{64}$/i.test(passwordHash)) throw new Error('Invalid account or password hash');
+        const response = await fetch(new URL('assets/js/management-console.js', location.href), { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        let source = await response.text();
         const pattern = new RegExp(`(username:\\s*'${escapeRegExp(username)}',[\\s\\S]*?passwordHash:\\s*')[a-f0-9]{64}(')`);
         if (!pattern.test(source)) {
-          showToast('無法在 HTML 中找到此帳號密碼欄位');
+          showToast('Could not locate the account in the JavaScript source.');
           return;
         }
         source = source.replace(pattern, `$1${passwordHash}$2`);
-        const blob = new Blob([source], { type: 'text/html;charset=utf-8' });
+        const blob = new Blob([source], { type: 'text/javascript;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = 'management-console.html';
+        link.download = 'management-console.js';
         document.body.appendChild(link);
         link.click();
         link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showToast('✓ 已產生包含新密碼的 HTML 檔案');
+        showToast('Downloaded JavaScript with the updated default password.');
       } catch (e) {
-        showToast('產生 HTML 檔案失敗: ' + e.message);
+        showToast('Could not download JavaScript. Serve the console over local HTTP and try again.');
       }
     }
 
@@ -3104,6 +3300,13 @@
   </div>`;
       const footer = `<button class="toolbar-btn danger" onclick="closeModal()">關閉</button><button class="toolbar-btn primary" onclick="closeModal(); navigateTo('overview')">定位</button>`;
       openModal(`⬢ HEX-${String(id).padStart(2, '0')} 裝置詳情`, html, footer);
+      requestAnimationFrame(() => {
+        const details = document.getElementById('deviceNeighborDetails');
+        if (!document.getElementById('modalRoot').classList.contains('active') || details?.dataset.nodeId !== String(id)) return;
+        const dialog = document.getElementById('modalBox');
+        dialog.focus({ preventScroll: true });
+        dialog.scrollTop = 0;
+      });
     }
 
     function toggleDevice(id) {
@@ -3130,33 +3333,26 @@
     function removeDevice(id, btnEl) {
       if (!checkPermission('all', '刪除裝置 (限管理員)')) return;
       if (!confirm(consoleI18n.translate(`確定移除 HEX-${String(id).padStart(2, '0')}？`))) return;
-      const tr = btnEl.closest('tr');
-      if (tr) {
-        tr.style.transition = 'all 0.3s';
-        tr.style.opacity = '0';
-        tr.style.transform = 'translateX(30px)';
-        setTimeout(() => {
-          tr.remove();
-          if (hexagons.find(h => h.id === id)) {
-            hexagons = hexagons.filter(h => h.id !== id);
-            buildEdges();
-            updateStats();
-            drawAll();
-          }
-          deviceTelemetry.delete(id);
-          for (let i = powerLogEntries.length - 1; i >= 0; i--) {
-            if (powerLogEntries[i].deviceId === id) powerLogEntries.splice(i, 1);
-          }
-          deviceIds = deviceIds.filter(deviceId => deviceId !== id);
-          deviceCount = deviceIds.length;
-          buildPowerLog();
-        }, 300);
+      hexagons = hexagons.filter(h => h.id !== id);
+      deviceTelemetry.delete(id);
+      activePeerNodes.delete(id);
+      deviceIds = deviceIds.filter(deviceId => deviceId !== id);
+      deviceCount = deviceIds.length;
+      hexPaths = [];
+      for (let i = powerLogEntries.length - 1; i >= 0; i--) {
+        if (powerLogEntries[i].deviceId === id) powerLogEntries.splice(i, 1);
       }
+      buildEdges();
+      updateStats();
+      drawAll();
+      buildDeviceTable();
+      buildPowerLog();
       showToast(`HEX-${String(id).padStart(2, '0')} 已從管理列表移除`);
     }
 
     function addDevice() {
       if (!checkPermission('control', '新增裝置')) return;
+      if (hardwareSessionStarted) { showToast('Live nodes are discovered automatically from gateway telemetry.'); return; }
       const html = `<div style="font-size:13px; color:var(--text-secondary)">
     <div class="settings-group">
       <label class="settings-label">新裝置座標 (q, r)</label>
@@ -3181,28 +3377,38 @@
 
     function confirmAddDevice() {
       if (!checkPermission('control', '新增裝置')) return;
+      if (hardwareSessionStarted) { showToast('Live nodes are discovered automatically from gateway telemetry.'); return; }
+      const coordinates = document.getElementById('newDevPos')?.value.trim();
+      const suffix = document.getElementById('newDevMac')?.value.trim().toUpperCase();
+      if (!/^-?\d+\s*,\s*-?\d+$/.test(coordinates || '') || !/^[0-9A-F]{2}$/.test(suffix || '')) {
+        showToast('Enter two integer coordinates and a two-digit hexadecimal MAC suffix.'); return;
+      }
+      const [q, r] = coordinates.split(',').map(Number);
+      if (![q, r].every(value => Number.isSafeInteger(value) && Math.abs(value) <= 127)) {
+        showToast('Module coordinates must be between -127 and 127.'); return;
+      }
+      const address = `24:6F:28:AA:BB:${suffix}`;
+      if (getDeviceRecords().some(record => record.mac === address)) {
+        showToast('This MAC address already belongs to another module.'); return;
+      }
       const id = deviceIds.length ? Math.max(...deviceIds) + 1 : 1;
       deviceIds.push(id);
       deviceCount = deviceIds.length;
-      const size = Math.min(canvasWidth, canvasHeight) * 0.09 * currentZoom;
-      const [q, r] = document.getElementById('newDevPos').value.split(',').map(s => parseInt(s.trim()) || 0);
       const enabled = document.getElementById('newDevToggle').classList.contains('active');
-      if (canvasWidth > 0) {
-        const hex = new Hexagon(id, q, r, size);
-        hex.enabled = enabled;
-        hexagons.push(hex);
-        updateTelemetryFromHex(hex);
-        buildEdges();
-        updateStats();
-        drawAll();
-      }
+      ensureDeviceTelemetry(id).mac = address;
+      const hex = new Hexagon(id, q, r, arrayModuleSize() || 40);
+      hex.enabled = enabled;
+      hexagons.push(hex);
+      updateTelemetryFromHex(hex);
+      zoomHex(0);
+      updateStats();
       buildDeviceTable();
       closeModal();
       showToast(`✓ 新裝置 HEX-${String(id).padStart(2, '0')} 已新增成功`);
     }
 
     function exportDevices() {
-      const date = new Date().toISOString().slice(0, 10);
+      const date = localDateKey();
       let csv = consoleI18n.translate('DeviceID,Coordinate,Status,Voltage,Temperature,Signal,Power,LastReport') + '\n';
       getDeviceRecords().forEach(record => {
         csv += `HEX-${String(record.id).padStart(2, '0')},"(${record.q},${record.r})",${consoleI18n.translate(statusLabel(record))},${formatMeasurement(record, 'voltage', 2)},${formatMeasurement(record, 'temp')},${formatMeasurement(record, 'signal', 0)},${formatMeasurement(record, 'power', 2)},${formatSecondsAgo(record.lastReport)} (${record.source})\n`;
@@ -3274,7 +3480,7 @@
         const v = entry.voltage.toFixed(2);
         const a = entry.current.toFixed(2);
         const eff = entry.efficiency.toFixed(1);
-        const stamp = `${entry.timestamp.toISOString().slice(0, 10)} ${formatSystemTime(entry.timestamp, true)}`;
+        const stamp = `${localDateKey(entry.timestamp)} ${formatSystemTime(entry.timestamp, true)}`;
         return `<tr style="cursor:pointer" onclick="viewDevice(${dev})">
       <td style="font-family:var(--font-tech); color:var(--text-secondary)">${stamp}</td>
       <td style="font-family:var(--font-tech); color:var(--accent-on); cursor:pointer">HEX-${String(dev).padStart(2, '0')} ↗</td>

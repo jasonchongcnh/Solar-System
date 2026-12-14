@@ -23,7 +23,6 @@ async function launchBrowser() {
   try {
     return await chromium.launch({ headless: true });
   } catch (error) {
-    if (process.platform !== 'win32') throw error;
     return chromium.launch({ channel: 'chrome', headless: true });
   }
 }

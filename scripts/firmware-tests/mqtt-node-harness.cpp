@@ -8,6 +8,7 @@ void check(bool passed, const char *description) {
   if (!passed) throw std::runtime_error(description);
 }
 void reset() {
+  hallAnalogReader.reset(); MockADC::reset();
   Mock::now = 100; Mock::wifiStatus = WL_DISCONNECTED;
   Mock::stationStarts = Mock::apStarts = Mock::mqttAttempts = Mock::mqttStops = 0;
   Mock::mqttConnectResult = true; Mock::disconnects = 0;
@@ -22,10 +23,17 @@ void reset() {
   for (unsigned i = 0; i < 40; ++i) {
     Mock::gpioLevels[i] = HIGH;
     Mock::gpioModes[i] = Mock::gpioReads[i] = Mock::gpioWrites[i] = 0;
+    Mock::gpioLastMode[i] = INPUT;
   }
   mqtt = MqttClient(network); WiFi = MockWiFi{};
   Serial.output.clear(); Serial.input.clear();
   nodeId = NodeConfig::MANUAL_NODE_ID; configBits = 255; hallMask = 0;
+  hallValidMask = NodeConfig::HALL_ANALOG_MODE ? 0 : 63;
+  hallAnalogSampled = false; lastHallAnalogSample = 0;
+  for (unsigned side = 0; side < 6; ++side) {
+    hallRawActive[side] = hallPresenceReady[side] = false;
+    hallAnalog[side] = HallAnalog::Reading{};
+  }
   bootId = sequence = lastPublish = lastRetry = lastGateway = lastCommand = 0;
   enabled = NodeConfig::POWER_RELAY_PIN < 0;
   ready = attempted = lastResult = lastEnabled = false; dirty = true;
@@ -71,6 +79,10 @@ void startupTests() {
     check(Mock::gpioModes[pin] == 0 && Mock::gpioReads[pin] == 0 && Mock::gpioWrites[pin] == 0,
           "manual node ID mode leaves D6-D8 untouched");
   for (uint8_t pin : NodeConfig::HALL_PINS) check(Mock::gpioModes[pin] == 1, "each of six Hall inputs is configured");
+  for (uint8_t pin : NodeConfig::HALL_PINS)
+    check(Mock::gpioLastMode[pin] == (NodeConfig::HALL_ANALOG_MODE ? INPUT : INPUT_PULLUP),
+          "analog outputs use plain INPUT; only digital switches use pull-ups");
+  check(MockADC::unitStarts == (NodeConfig::HALL_ANALOG_MODE ? 1U : 0U), "ADC starts only in analog mode");
   check(MockWire::beginCalls == (NodeConfig::EDGE_IDENTITY_ENABLED ? 1U : 0U), "edge I2C starts only when explicitly enabled");
 }
 void retryTests() {
@@ -94,6 +106,9 @@ void hallTelemetryTests() {
   check(first["power_control_available"] == false && first["enabled"] == true, "Hall-only node does not claim relay control");
   check(first["voltage"].isUnbound() && first["current"].isUnbound() && first["power"].isUnbound() && first["temp"].isUnbound(),
         "node does not invent unavailable electrical or temperature measurements");
+  if (NodeConfig::HALL_ANALOG_MODE) return;
+  check(first["hall_mode"] == "digital" && first["hall_valid_mask"] == 63 &&
+        first["hall_analog"].isNull() && first["hall_baseline_mv"].isNull(), "digital firmware preserves all six binary readings");
   const size_t initialCount = telemetryCount();
   const uint32_t firstSeq = first["seq"];
   for (unsigned i = 0; i < 6; ++i) {
@@ -131,6 +146,20 @@ void commandTests() {
   check(Mock::published.size() == count && !dirty, "expired commands cannot execute");
   incoming(makeCommand(1, Mock::now + 5000, bootId + 1));
   check(Mock::published.size() == count && !dirty, "commands for an older node boot are ignored");
+  for (const char *field : {"sequence", "expires_uptime_ms"}) {
+    for (const char *invalid : {"null", "true", "-1", "1.5", "4294967296", "\"2000\""}) {
+      JsonDocument command, value;
+      deserializeJson(command, makeCommand(1, Mock::now + 5000));
+      deserializeJson(value, invalid);
+      command[field].set(value.as<JsonVariantConst>());
+      std::string json; serializeJson(command, json); incoming(json);
+      check(Mock::published.size() == count && !dirty, "malformed command sequence/expiry cannot execute or ACK");
+    }
+    JsonDocument command; deserializeJson(command, makeCommand(1, Mock::now + 5000));
+    command.remove(field);
+    std::string json; serializeJson(command, json); incoming(json);
+    check(Mock::published.size() == count && !dirty, "missing command sequence/expiry cannot execute or ACK");
+  }
   incoming(makeCommand(2, Mock::now + 5000));
   check(dirty && Mock::published.back().topic == ackTopic, "valid live command requests telemetry and sends application ACK");
   dirty = false; const size_t applied = Mock::published.size();
@@ -164,7 +193,7 @@ void handshake(unsigned side, unsigned id) {
   check(edgePorts[side].confirmed, "fresh echoed edge challenge confirms the attached peer");
 }
 void edgeTests() {
-  if (!NodeConfig::EDGE_IDENTITY_ENABLED) return;
+  if (!NodeConfig::EDGE_IDENTITY_ENABLED || NodeConfig::HALL_ANALOG_MODE) return;
   reset(); setup(); loop(); attachAllEdges(); handshake(0, 2);
   check(MockWire::sda == D9 && MockWire::scl == D10 && MockWire::clock == 400000 && MockWire::timeout == 10,
         "edge UARTs use explicit free pins and bounded I2C timeout");
@@ -206,13 +235,154 @@ void edgeTests() {
   check(!edgePorts[0].confirmed && !edgePorts[1].confirmed && !edgePorts[2].confirmed,
         "ID and MAC collision chains revoke every involved edge");
 }
+void sampleAnalog(unsigned elapsed = NodeConfig::HALL_ANALOG_SAMPLE_MS) {
+  Mock::now += elapsed; readHalls();
+}
+void analogDriverTests() {
+  if (!NodeConfig::HALL_ANALOG_MODE) return;
+  reset();
+  HallAnalog::Reader reader;
+  auto reading = reader.read(5);
+  check(reading.status == HallAnalog::Adc2Unsupported && reading.raw == -1 && reading.mv == -1,
+        "GPIO5 ADC2 is explicitly unsupported");
+  reading = reader.read(6);
+  check(reading.status == HallAnalog::NoAdc && MockADC::unitStarts == 0, "non-ADC pins never start an ADC conversion");
+  MockADC::raw[2] = 1234; MockADC::mv[2] = 1670;
+  reading = reader.read(2);
+  check(reading.status == HallAnalog::Ok && reading.raw == 1234 && reading.mv == 1670 &&
+        MockADC::readCalls[2] == 1 && MockADC::convertedRaw[2] == 1234,
+        "millivolts convert the same raw conversion rather than an assumed scale or second sample");
+  check(MockADC::atten[2] == ADC_ATTEN_DB_12 && MockADC::bitwidth[2] == ADC_BITWIDTH_12,
+        "ADC1 uses explicit twelve-bit high-attenuation configuration");
+  reader.read(3);
+  check(MockADC::channelConfigs[3] == 1 && MockADC::caliCalls[3] == 1, "each ADC1 channel has its own calibration");
+  MockADC::readResult[2] = ESP_FAIL; reading = reader.read(2);
+  check(reading.status == HallAnalog::ReadError && reading.raw == -1 && reading.mv == -1,
+        "read failure cannot retain an earlier sample");
+  MockADC::readResult[2] = ESP_OK; MockADC::conversionResult[2] = ESP_FAIL;
+  reading = reader.read(2);
+  check(reading.status == HallAnalog::VoltageUnavailable && reading.raw == 1234 && reading.mv == -1,
+        "voltage failure retains only the current raw count");
+  MockADC::conversionResult[2] = ESP_OK;
+  check(reader.read(2).status == HallAnalog::Ok, "voltage conversion can recover without stale values");
+  MockADC::raw[2] = 4096; reading = reader.read(2);
+  check(reading.status == HallAnalog::ReadError && reading.raw == -1, "out-of-range ADC return is rejected");
+  reader.reset(); MockADC::reset(); MockADC::unitResult = ESP_FAIL;
+  check(reader.read(2).status == HallAnalog::ReadError, "failed ADC unit allocation is reported");
+  MockADC::unitResult = ESP_OK; MockADC::configResult[2] = ESP_FAIL;
+  check(reader.read(2).status == HallAnalog::ReadError && MockADC::readCalls[2] == 0,
+        "failed ADC channel setup does not create a sample");
+  MockADC::configResult[2] = ESP_OK; MockADC::caliResult[2] = ESP_ERR_NOT_SUPPORTED;
+  reading = reader.read(2);
+  check(reading.status == HallAnalog::VoltageUnavailable && reading.raw == 2000 && reading.mv == -1,
+        "missing factory calibration still permits raw counts");
+  reader.read(2);
+  check(MockADC::caliCalls[2] == 1, "permanently unsupported calibration does not repeatedly allocate");
+  reader.reset(); MockADC::reset(); MockADC::caliResult[2] = ESP_FAIL;
+  check(reader.read(2).status == HallAnalog::VoltageUnavailable, "transient calibration failure is explicit");
+  MockADC::caliResult[2] = ESP_OK;
+  check(reader.read(2).status == HallAnalog::Ok && MockADC::caliCalls[2] == 2,
+        "transient calibration failure is retried and can recover");
+  reader.reset();
+}
+void analogTests() {
+  if (!NodeConfig::HALL_ANALOG_MODE) return;
+  reset(); setup(); loop();
+  JsonDocument report = lastTelemetry();
+  check(report["hall_mode"] == "analog" && report["hall_analog"].size() == 6 && report["hall_baseline_mv"].size() == 6,
+        "analog telemetry provides an explicit six-side schema");
+  for (unsigned side = 0; side < 3; ++side) {
+    check(report["hall_analog"][side]["raw"] == 2000 && report["hall_analog"][side]["mv"] == 1500 &&
+          report["hall_analog"][side]["status"] == "ok", "each supported ADC1 pin reports its actual sample");
+    check(MockADC::convertedRaw[side + 2] == 2000 && Mock::gpioReads[NodeConfig::HALL_PINS[side]] == 0,
+          "analog sensing uses one calibrated ADC sample without digitalRead");
+  }
+  check(report["hall_analog"][3]["status"] == "adc2_unsupported" &&
+        report["hall_analog"][4]["status"] == "no_adc" && report["hall_analog"][5]["status"] == "no_adc" &&
+        report["hall_analog"][3]["raw"].isNull() && report["hall_analog"][4]["mv"].isNull(),
+        "unsupported channels remain null with the correct reason");
+  check(hallValidMask == 0 && hallMask == 0, "startup presence remains unknown until calibration and debounce are established");
+  const unsigned before = MockADC::readCalls[2];
+  sampleAnalog(NodeConfig::HALL_ANALOG_SAMPLE_MS - 1);
+  check(MockADC::readCalls[2] == before, "ADC sampling is rate limited");
+  sampleAnalog(1);
+  check(MockADC::readCalls[2] == before + 1, "ADC sampling resumes exactly at the configured interval");
+  const bool configured = NodeConfig::HALL_ANALOG_BASELINE_MV[0] >= 0;
+  check(hallValidMask == (configured ? 7 : 0), "only configured supported inputs acquire presence validity");
+  dirty = false; MockADC::raw[2] = 2001; MockADC::mv[2] = 1501; sampleAnalog();
+  check(!dirty, "small analog noise does not flood MQTT change publications");
+  check(telemetry(), "analog telemetry publishes within its frame limit");
+  report = lastTelemetry();
+  check(report["hall_analog"][0]["raw"] == 2001 && measureJson(report) <= MC::MAX_FRAME,
+        "periodic telemetry carries the latest count and stays bounded");
+  if (!configured) {
+    MockADC::mv[2] = 1900; sampleAnalog(); sampleAnalog();
+    check(hallValidMask == 0 && hallMask == 0 && !hallRawActive[0], "no baseline is inferred from an attached magnet or assumed mid-supply voltage");
+    report = lastTelemetry();
+    check(report["hall_baseline_mv"][0].isNull(), "unset baseline is explicit null");
+  } else {
+    const int baseline = NodeConfig::HALL_ANALOG_BASELINE_MV[0];
+    MockADC::mv[2] = baseline + int(NodeConfig::HALL_ANALOG_DETECT_DELTA_MV); sampleAnalog();
+    check(!(hallMask & 1) && hallRawActive[0], "analog threshold transition must survive debounce");
+    sampleAnalog();
+    check((hallMask & 1) && (hallValidMask & 1), "stable positive deviation detects a magnet");
+    MockADC::mv[2] = baseline + 125; sampleAnalog();
+    check(hallMask & 1, "hysteresis band preserves an active detection");
+    MockADC::mv[3] = NodeConfig::HALL_ANALOG_BASELINE_MV[1] - int(NodeConfig::HALL_ANALOG_DETECT_DELTA_MV);
+    sampleAnalog(); sampleAnalog();
+    check(hallMask & 2, "negative deviation detects the opposite magnetic polarity");
+    MockADC::mv[2] = baseline + int(NodeConfig::HALL_ANALOG_RELEASE_DELTA_MV); sampleAnalog();
+    check((hallMask & 1) && !hallRawActive[0], "raw clear revokes edge identity before debounced clear");
+    sampleAnalog(); check(!(hallMask & 1), "release threshold clears the stable detection");
+    MockADC::mv[2] = baseline + 200; sampleAnalog(); sampleAnalog(); serviceEdgeIdentities();
+    if (NodeConfig::EDGE_IDENTITY_ENABLED) handshake(0, 2);
+    MockADC::readResult[2] = ESP_FAIL; sampleAnalog(); serviceEdgeIdentities();
+    check(!(hallValidMask & 1) && !(hallMask & 1) && !hallRawActive[0] && !edgePorts[0].confirmed,
+          "read errors revoke presence and any neighbor identity immediately");
+    check(telemetry(), "failed ADC reading still reports node telemetry");
+    report = lastTelemetry();
+    check(report["hall_analog"][0]["raw"].isNull() && report["hall_analog"][0]["mv"].isNull() &&
+          report["hall_analog"][0]["status"] == "read_error", "failed sample never reuses cached numbers");
+    MockADC::readResult[2] = ESP_OK; sampleAnalog();
+    check(!(hallValidMask & 1), "recovering sensor requires a new stable interval");
+    sampleAnalog(); check((hallValidMask & 1) && (hallMask & 1) && !edgePorts[0].confirmed,
+                          "sensor recovery restores presence but not an old neighbor handshake");
+  }
+  for (int rail : {0, 4095}) {
+    MockADC::raw[2] = rail; MockADC::mv[2] = rail ? 2500 : 0; sampleAnalog();
+    check(!(hallValidMask & 1) && !(hallMask & 1), "saturated ADC cannot establish presence");
+    check(telemetry(), "saturated raw count remains available for diagnostics"); report = lastTelemetry();
+    check(report["hall_analog"][0]["raw"] == rail && report["hall_analog"][0]["status"] == "ok",
+          "real ADC rails are retained as numbers rather than replaced by missing data");
+  }
+  reset(); MockADC::caliResult[2] = ESP_ERR_NOT_SUPPORTED; setup(); loop();
+  report = lastTelemetry();
+  check(report["hall_analog"][0]["raw"] == 2000 && report["hall_analog"][0]["mv"].isNull() &&
+        report["hall_analog"][0]["status"] == "voltage_unavailable" && !(hallValidMask & 1),
+        "unavailable calibration keeps only raw counts and cannot produce presence");
+  // Telemetry refreshes samples after potentially blocking network work.
+  MockADC::raw[3] = 2345; MockADC::mv[3] = 1700; Mock::now += 500;
+  check(telemetry(), "telemetry refreshes ADC measurements after an elapsed sample period");
+  report = lastTelemetry();
+  check(report["hall_analog"][1]["raw"] == 2345 && report["hall_analog"][1]["mv"] == 1700,
+        "serialization cannot present an overdue cached ADC sample as a new one");
+  for (uint8_t pin : NodeConfig::HALL_PINS)
+    check(Mock::gpioReads[pin] == 0 && Mock::gpioLastMode[pin] == INPUT, "analog mode never uses digital sampling or pull-ups on any Hall pin");
+  reset(); Mock::now = 0xfffffff0U; setup(); const unsigned reads = MockADC::readCalls[2];
+  sampleAnalog(49); check(MockADC::readCalls[2] == reads, "ADC sample timing remains bounded across millis rollover");
+  sampleAnalog(1); check(MockADC::readCalls[2] == reads + 1, "ADC sampling resumes after timer rollover");
+}
 int main() {
   try {
 #if SOLAR_TEST_EDGE_PIN_CONFLICT
     reset(); check(!validPins(), "I2C pin overlapping a Hall input is rejected"); setup();
     check(!ready && MockWire::beginCalls == 0, "invalid edge pins do not start I2C or MQTT");
+#elif SOLAR_TEST_HALL_CONFIG_INVALID
+    reset(); check(!validPins(), "invalid analog baseline is rejected"); setup();
+    check(!ready && MockADC::unitStarts == 0, "invalid analog settings do not touch ADC or MQTT");
 #else
     startupTests(); retryTests(); hallTelemetryTests(); commandTests(); edgeTests();
+    analogDriverTests(); analogTests();
 #endif
     std::cout << "MQTT AP node behavior passed: " << checks << " checks\n";
   } catch (const std::exception &error) {

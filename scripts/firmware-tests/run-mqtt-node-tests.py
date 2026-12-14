@@ -47,9 +47,12 @@ with tempfile.TemporaryDirectory(prefix="hexagon-mqtt-node-tests-") as temporary
     if compiler_path.is_file():
         environment["PATH"] = str(compiler_path.parent) + os.pathsep + environment.get("PATH", "")
     for label, definitions in (
-        ("disabled", ["-DSOLAR_EDGE_IDENTITY_ENABLED=0"]),
-        ("enabled", ["-DSOLAR_EDGE_IDENTITY_ENABLED=1"]),
-        ("pin-conflict", ["-DSOLAR_EDGE_IDENTITY_ENABLED=1", "-DSOLAR_EDGE_SDA_PIN=D0", "-DSOLAR_TEST_EDGE_PIN_CONFLICT=1"]),
+        ("digital", ["-DSOLAR_HALL_ANALOG_MODE=0", "-DSOLAR_EDGE_IDENTITY_ENABLED=0"]),
+        ("digital-edge", ["-DSOLAR_HALL_ANALOG_MODE=0", "-DSOLAR_EDGE_IDENTITY_ENABLED=1"]),
+        ("pin-conflict", ["-DSOLAR_HALL_ANALOG_MODE=0", "-DSOLAR_EDGE_IDENTITY_ENABLED=1", "-DSOLAR_EDGE_SDA_PIN=D0", "-DSOLAR_TEST_EDGE_PIN_CONFLICT=1"]),
+        ("analog", ["-DSOLAR_EDGE_IDENTITY_ENABLED=0"]),
+        ("analog-configured", ["-DSOLAR_EDGE_IDENTITY_ENABLED=1", "-DSOLAR_HALL_ANALOG_BASELINES_MV=1500,1500,1500,-1,-1,-1"]),
+        ("analog-invalid", ["-DSOLAR_TEST_HALL_CONFIG_INVALID=1", "-DSOLAR_HALL_ANALOG_BASELINES_MV=3301,-1,-1,-1,-1,-1"]),
     ):
         executable = output / ("mqtt-node-tests-edge-%s.exe" % label)
         subprocess.run(command + definitions + ["-o", str(executable)], check=True)

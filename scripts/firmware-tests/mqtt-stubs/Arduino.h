@@ -23,6 +23,7 @@ static unsigned mqttAttempts = 0, mqttStops = 0, mqttPolls = 0;
 static bool mqttConnectResult = true;
 static std::string lastApSsid, lastBroker, lastStationSsid, lastStationPassword;
 static unsigned gpioReads[40] = {}, gpioModes[40] = {}, gpioWrites[40] = {};
+static int gpioLastMode[40] = {};
 static int gpioLevels[40] = {};
 static unsigned disconnects = 0;
 static unsigned beginAPCalls = 0, modemBegins = 0, modeWrites = 0;
@@ -42,7 +43,7 @@ inline int analogRead(int) { return 123; }
 inline void randomSeed(unsigned long) {}
 inline long random(long low, long) { return low + 20; }
 inline void delay(uint32_t ms) { Mock::now += ms; }
-inline void pinMode(uint8_t pin, int) { ++Mock::gpioModes[pin]; }
+inline void pinMode(uint8_t pin, int mode) { ++Mock::gpioModes[pin]; Mock::gpioLastMode[pin] = mode; }
 inline int digitalRead(uint8_t pin) { ++Mock::gpioReads[pin]; return Mock::gpioLevels[pin]; }
 inline void digitalWrite(uint8_t pin, int level) { ++Mock::gpioWrites[pin]; Mock::gpioLevels[pin] = level; }
 struct MockSerial {

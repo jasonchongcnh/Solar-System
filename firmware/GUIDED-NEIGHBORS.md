@@ -1,13 +1,48 @@
 # Identify neighbors with the existing Hall sensors
 
-Use **guided pairing** when the modules have their original six Hall switches,
-fixed magnets and MQTT firmware. No new hardware is needed, and the optional
-UART identity feature can stay disabled.
+The management console supports automatic pairing from analog ADC changes and
+guided pairing for digital Hall switches. The optional UART identity feature
+can stay disabled.
+
+## Automatic analog pairing
+
+1. Connect the gateway through USB or the MQTT-to-WebSocket bridge. Both modules
+   need fresh live telemetry, unique IDs and MAC addresses.
+2. Keep the target edges separated while live raw ADC readings arrive. The
+   console records a reference for each supported input. You can view the process
+   under **Device Management → Pair neighbors**.
+3. Attach one pair of edges. If exactly two edges on distinct modules change by
+   at least **120 raw ADC counts** within **1.5 seconds**, the console creates the
+   neighbor link automatically after collecting the full window. A second
+   telemetry sample must show that each change persists. There is no Confirm step.
+4. Check the module labels. The displayed link is labelled **Neighbor inferred
+   from ADC changes** and saved in this browser.
+
+This uses D0–D2 on the current XIAO ESP32-C3. It works with an unset firmware
+millivolt baseline and UNKNOWN presence. D3–D5 unsupported inputs, ADC rails,
+failed readings and demo packets are excluded. Raw counts can still be used
+when voltage calibration is unavailable. Select **Start pairing** with edges
+separated to capture a new reference.
+
+Returning within **60 counts** of the reference invalidates an attached link.
+Disconnects, stale data, reboots and identity changes also invalidate it.
+Reloaded ADC links remain inactive; separate and reconnect the pair to observe
+a new correlation. A saved ADC reference is not trusted as a new live reference.
+
+The time window uses report receipt times, so it approximates simultaneous
+sensor changes over MQTT. Two unrelated magnets can produce the same pattern.
+Connect only one pair at a time; three changed edges or two changes on the same
+module are rejected. This is an inferred mapping, not electronic identity proof.
+
+## Digital guided pairing
 
 The switches show which sides detect magnets. They cannot read the other
 module's identity. Guided pairing observes two newly activated edges and asks
 you to confirm the module labels before saving that connection. It is an
 operator-confirmed mapping, not automatic electronic identification.
+
+For **HAL49ESO analog sensors**, see [HALL-ANALOG.md](HALL-ANALOG.md) to inspect
+voltages. The automatic workflow above uses the raw ADC change directly.
 
 ## Pair two modules
 
@@ -53,7 +88,7 @@ must have fresh live Hall readings and the same MAC addresses as the saved
 mapping. If an edge is now connected to a different module, **Forget** the old
 pair and create a new pairing instead.
 
-The console uses a three-second freshness limit for pairing. Repeated or older
+The console uses a ten-second freshness limit for pairing. Repeated or older
 sequence numbers do not renew confidence. Missing or malformed Hall data and
 demo/test-packet injection cannot create a pairing. If browser storage is
 unavailable, the current tab can still hold a pairing, but it cannot promise to

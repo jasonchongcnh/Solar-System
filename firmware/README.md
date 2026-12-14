@@ -1,5 +1,7 @@
 # Hall-sensor node and ESP-NOW gateway
 
+> **ESP32-C3 update** — Follow [IR wiring and calibration](IR.md) for both node sketches. Direct Hall pin assignments and Hall calibration instructions below apply only to older firmware.
+
 For the UNO R4 WiFi access point with XIAO ESP32-C3 MQTT nodes and a broker computer joined to the UNO AP, follow [MQTT.md](MQTT.md) instead. This page documents the legacy ESP-NOW architecture.
 
 These sketches replace the original solar-node demonstration firmware. Flash **both** ends: the new versioned binary protocol is deliberately incompatible with the old untyped packets. The browser interface remains newline JSON at 115200 baud, or JSON messages over WebSocket port 81.

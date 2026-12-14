@@ -1,4 +1,4 @@
-/* Six digital Hall sensors -> ESP-NOW -> USB gateway -> management console.
+/* Six multiplexed IR receivers -> ESP-NOW -> USB gateway -> management console.
  * Requires a board variant defining D0-D8 and Arduino-ESP32 3.x.
  * Configure NodeConfig.h before flashing. No voltage/current/temperature sensors
  * are assumed, and no synthetic electrical measurements are transmitted.
@@ -21,7 +21,7 @@
 
 #if !ARDUINO_USB_CDC_ON_BOOT
 constexpr bool pinsAvoidUart() {
-  for (uint8_t pin : NodeConfig::HALL_PINS) if (pin == TX || pin == RX) return false;
+  for (uint8_t pin : NodeConfig::IR_PINS) if (pin == TX || pin == RX) return false;
   for (uint8_t pin : NodeConfig::HARDWARE_ID_PINS) if (pin == TX || pin == RX) return false;
   return NodeConfig::POWER_RELAY_PIN != TX && NodeConfig::POWER_RELAY_PIN != RX;
 }
@@ -244,7 +244,7 @@ void acceptControl(const RxFrame &frame) {
 
 void processReceived() {
   RxFrame frame;
-  // Bound the work per iteration so noise cannot starve Hall input polling.
+  // Bound the work per iteration so noise cannot starve IR input polling.
   for (uint8_t i = 0; i < RX_CAPACITY && popRx(frame); ++i) {
     acceptReceipt(frame);
     acceptControl(frame);
@@ -252,13 +252,16 @@ void processReceived() {
 }
 
 void pollHallInputs(uint32_t now) {
+  static uint32_t lastScan = 0;
+  if (uint32_t(now - lastScan) < NodeConfig::IR_SAMPLE_MS) return;
+  lastScan = now;
   for (uint8_t i = 0; i < 6; ++i) {
     HallInput &input = hallInputs[i];
-    const bool active = (digitalRead(NodeConfig::HALL_PINS[i]) == LOW) == NodeConfig::HALL_ACTIVE_LOW;
+    const bool active = NodeConfig::readIR(i);
     if (active != input.candidate) {
       input.candidate = active;
       input.changedAt = now;
-    } else if (active != input.stable && now - input.changedAt >= NodeConfig::HALL_DEBOUNCE_MS) {
+    } else if (active != input.stable && now - input.changedAt >= NodeConfig::IR_DEBOUNCE_MS) {
       input.stable = active;
       if (active) hallMask |= (1U << i);
       else hallMask &= ~(1U << i);
@@ -330,16 +333,16 @@ void serviceRadio(uint32_t now) {
 }
 
 bool validatePinConfiguration() {
-  uint8_t reserved[9];
-  memcpy(reserved, NodeConfig::HALL_PINS, 6);
-  memcpy(reserved + 6, NodeConfig::HARDWARE_ID_PINS, 3);
+  uint8_t reserved[7];
+  memcpy(reserved, NodeConfig::IR_PINS, 4);
+  memcpy(reserved + 4, NodeConfig::HARDWARE_ID_PINS, 3);
   if (NodeConfig::POWER_RELAY_PIN < -1 ||
       (NodeConfig::POWER_RELAY_PIN >= 0 && !GPIO_IS_VALID_OUTPUT_GPIO(NodeConfig::POWER_RELAY_PIN)))
     return false;
-  for (uint8_t i = 0; i < 9; ++i) {
+  for (uint8_t i = 0; i < 7; ++i) {
     if (!GPIO_IS_VALID_GPIO(reserved[i])) return false;
     if (NodeConfig::POWER_RELAY_PIN == reserved[i]) return false;
-    for (uint8_t j = i + 1; j < 9; ++j) if (reserved[i] == reserved[j]) return false;
+    for (uint8_t j = i + 1; j < 7; ++j) if (reserved[i] == reserved[j]) return false;
   }
   return validNodeId(NodeConfig::MANUAL_NODE_ID) &&
          (isZeroMac(NodeConfig::GATEWAY_MAC) || validSourceMac(NodeConfig::GATEWAY_MAC));
@@ -384,12 +387,7 @@ void setup() {
   if (!configureHardwareId()) { Serial.println("Hardware ID is unstable; radio disabled."); return; }
   defaultCoordinates(nodeId, coordQ, coordR);
   if (NodeConfig::USE_CUSTOM_COORDINATES) { coordQ = NodeConfig::COORD_Q; coordR = NodeConfig::COORD_R; }
-  for (uint8_t i = 0; i < 6; ++i) {
-    pinMode(NodeConfig::HALL_PINS[i], NodeConfig::HALL_USE_PULLUP ? INPUT_PULLUP : INPUT);
-    const bool active = (digitalRead(NodeConfig::HALL_PINS[i]) == LOW) == NodeConfig::HALL_ACTIVE_LOW;
-    hallInputs[i] = {active, active, millis()};
-    if (active) hallMask |= (1U << i);
-  }
+  NodeConfig::beginIR();
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);
   if (!WiFi.mode(WIFI_STA) || !WiFi.setSleep(false) ||
@@ -411,7 +409,7 @@ void setup() {
   nextPeriodicAt = now + nodeId * 20 + esp_random() % 200;
   nextRadioAt = now;
   ready = true;
-  Serial.printf("Hall node %u, STA %s, channel %u, ID source %s, relay %s\n", nodeId,
+  Serial.printf("IR node %u, STA %s, channel %u, ID source %s, relay %s\n", nodeId,
                 WiFi.macAddress().c_str(), RADIO_CHANNEL,
                 NodeConfig::USE_HARDWARE_ID ? "D6-D8" : "manual",
                 NodeConfig::POWER_RELAY_PIN >= 0 ? "configured (OFF)" : "absent");

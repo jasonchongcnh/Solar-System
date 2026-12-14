@@ -1,5 +1,9 @@
 # UNO access point / MQTT verification
 
+For the current HAL49ESO analog sensor update, see
+[analog-reading verification](HALL-ANALOG-VALIDATION.md) and
+[setup/calibration](HALL-ANALOG.md).
+
 The current [verification record](NEIGHBOR-VALIDATION.md) covers both
 [guided pairing with existing hardware](GUIDED-NEIGHBORS.md) and the
 [optional automatic edge-identity extension](NEIGHBOR-DETECTION.md).

@@ -167,6 +167,51 @@ bool normalizeMac(JsonVariantConst value, char (&canonical)[18]) {
            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]);
   return true;
 }
+bool normalizeHallReadings(JsonDocument &doc) {
+  const char *fields[] = {"hall_mode", "hall_valid_mask", "hall_analog", "hall_baseline_mv"};
+  unsigned missing = 0;
+  for (const char *field : fields) if (doc[field].isUnbound()) ++missing;
+  if (missing == 4) {
+    // Older Hall-switch firmware provides six known digital states.
+    doc["hall_mode"] = "digital"; doc["hall_valid_mask"] = 63;
+    doc["hall_analog"] = nullptr; doc["hall_baseline_mv"] = nullptr;
+    return true;
+  }
+  if (missing || !doc["hall_mode"].is<const char *>() || !solarUInt(doc["hall_valid_mask"]) ||
+      doc["hall_valid_mask"].as<unsigned>() > 63) return false;
+  const unsigned valid = doc["hall_valid_mask"], mask = doc["hall_mask"];
+  if (mask & ~valid) return false;
+  const char *mode = doc["hall_mode"];
+  if (!strcmp(mode, "digital"))
+    return valid == 63 && doc["hall_analog"].isNull() && doc["hall_baseline_mv"].isNull();
+  if (strcmp(mode, "analog") || !doc["hall_analog"].is<JsonArray>() ||
+      !doc["hall_baseline_mv"].is<JsonArray>()) return false;
+  JsonArrayConst samples = doc["hall_analog"].as<JsonArrayConst>();
+  JsonArrayConst baselines = doc["hall_baseline_mv"].as<JsonArrayConst>();
+  if (samples.size() != 6 || baselines.size() != 6) return false;
+  for (unsigned side = 0; side < 6; ++side) {
+    JsonVariantConst baseline = baselines[side], sample = samples[side];
+    if ((!baseline.isNull() && (!solarUInt(baseline) || baseline.as<unsigned>() > 3300)) ||
+        !sample.is<JsonObjectConst>() || sample["raw"].isUnbound() || sample["mv"].isUnbound() ||
+        !sample["status"].is<const char *>()) return false;
+    const char *status = sample["status"];
+    const bool measured = !strcmp(status, "ok"), voltageUnavailable = !strcmp(status, "voltage_unavailable");
+    if (measured || voltageUnavailable) {
+      if (!solarUInt(sample["raw"]) || sample["raw"].as<unsigned>() > 4095) return false;
+      if (measured) {
+        if (!solarUInt(sample["mv"]) || sample["mv"].as<unsigned>() > 3300) return false;
+      } else if (!sample["mv"].isNull()) return false;
+    } else {
+      if ((strcmp(status, "no_adc") && strcmp(status, "adc2_unsupported") && strcmp(status, "read_error")) ||
+          !sample["raw"].isNull() || !sample["mv"].isNull()) return false;
+    }
+    // Raw samples remain useful before setup, but presence needs a usable
+    // voltage, an explicit baseline and a non-saturated ADC conversion.
+    if ((valid & (1U << side)) && (!measured || baseline.isNull() ||
+        sample["raw"].as<unsigned>() == 0 || sample["raw"].as<unsigned>() == 4095)) return false;
+  }
+  return true;
+}
 bool normalizeEdgeNeighbors(JsonDocument &doc, unsigned id, const char *localMac) {
   const bool missingState = doc["neighbor_detection"].isUnbound();
   const bool missingNeighbors = doc["edge_neighbors"].isUnbound();
@@ -226,14 +271,18 @@ void onMqtt(int size) {
       doc["boot_id"].as<uint32_t>() == 0 || !doc["enabled"].is<bool>() ||
       !doc["power_control_available"].is<bool>()) return;
   char localMac[18];
-  if (!normalizeMac(doc["mac"], localMac) || !normalizeEdgeNeighbors(doc, id, localMac)) return;
+  if (!normalizeMac(doc["mac"], localMac) || !normalizeHallReadings(doc) ||
+      !normalizeEdgeNeighbors(doc, id, localMac)) return;
   doc["mac"] = localMac;
   // Edge identities are local observations. The console requires fresh, reciprocal
   // claims matching both nodes' current MAC and boot ID before confirming a link.
   doc["type"] = "telemetry"; doc["status"] = "online";
-  const unsigned mask = doc["hall_mask"];
+  const unsigned mask = doc["hall_mask"], validMask = doc["hall_valid_mask"];
   JsonArray halls = doc["halls"].to<JsonArray>();
-  for (unsigned i = 0; i < 6; ++i) halls.add(bool(mask & (1U << i)));
+  for (unsigned i = 0; i < 6; ++i) {
+    if (validMask & (1U << i)) halls.add(bool(mask & (1U << i)));
+    else halls.add(nullptr);
+  }
   doc["voltage"] = nullptr; doc["current"] = nullptr; doc["power"] = nullptr; doc["temp"] = nullptr;
   if (measureJson(doc) > MC::MAX_FRAME) return;
   if (node.online && millis() - node.lastSeen < MC::NODE_TIMEOUT_MS && strcmp(node.mac, localMac)) {

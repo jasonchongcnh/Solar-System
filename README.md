@@ -6,6 +6,8 @@ GitHub Pages dashboard for the smart floating solar power system.
 
 The **UNO R4 WiFi access point + local MQTT** architecture has separate [gateway/node firmware and setup instructions](firmware/MQTT.md). The UNO creates `HexagonSolar-UNO-R4`; XIAO ESP32-C3 nodes and a computer running Mosquitto join that AP. Its AP configuration requests nine stations for up to eight XIAOs plus the broker computer, using a compatible official connectivity firmware. The UNO aggregates their MQTT data, and the console connects through UNO USB or the computer's MQTT-to-WebSocket bridge. No external router is required. The ESP-NOW sketches below are the legacy alternative.
 
+The MQTT node defaults to **HAL49ESO analog Hall sensors**. Device details show raw ADC counts and calibrated voltage on the XIAO ESP32-C3's D0–D2 inputs; D3–D5 explicitly report unavailable analog measurement. Magnet presence remains unknown until a supported input has a measured baseline. See [analog readings and calibration](firmware/HALL-ANALOG.md). Digital Hall switches can use `SOLAR_HALL_ANALOG_MODE=0`.
+
 The replacement [node and gateway firmware](firmware/README.md) supports six digital Hall inputs on board pins D0–D5, fixed-channel ESP-NOW, acknowledged commands, USB Serial, and an actual WebSocket gateway. D6–D8 hardware-ID mode is optional and disabled until the circuit is confirmed. The guide includes board selection, wiring assumptions, dependencies, and connection instructions; [the review](firmware/REVIEW.md) explains the problems found in the originals.
 
 Live Hall-only packets display unavailable electrical measurements as `--`. Firmware downloads in the console load the real source and headers from `firmware/`. Run `node scripts/hardware-protocol-smoke.mjs` for the browser protocol regression, and `scripts/check-firmware.ps1` for Arduino compilation with already-installed dependencies. Select the actual boards before uploading.
@@ -59,6 +61,8 @@ The workflow runs daily at 08:00 Hong Kong time and can also be started manually
 ## Regression Checks
 
 Run `npm run test:array` for dependency-free Array Lab route checks. The solver returns a single route covering the maximum possible number of enabled modules, even when the enabled array is disconnected or has branches that prevent a complete stroke. Equal-coverage routes prefer a closed loop. The page displays coverage, module order, and any enabled modules omitted from that route.
+
+Run `npm run test:array:browser` for Array Lab input, pointer and keyboard controls, animation cancellation, reduced-motion, error notices, and localized responsive-layout checks. With an installed Chrome instead of Playwright Chromium, use `PLAYWRIGHT_CHANNEL=chrome npm run test:array:browser`. Normal focus, theme, and language changes preserve route animation progress.
 
 Run `npm ci`, `npx playwright install chromium`, then `npm test`. The quality audit checks six viewport widths, both console languages, and both themes, captures desktop/mobile evidence, and checks WCAG A/AA rules with axe. It also tests theme persistence and all three password-protected role upgrades with isolated test accounts. Screenshots and JSON results are generated in `.artifacts/quality/`; the regression workflow saves them as an artifact. See [the quality review](docs/QUALITY.md) for the design criteria, iteration notes, and testing boundaries.
 

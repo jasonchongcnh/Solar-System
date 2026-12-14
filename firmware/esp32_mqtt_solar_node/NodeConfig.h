@@ -11,17 +11,31 @@
 #define SOLAR_EDGE_SCL_PIN D10
 #endif
 
-// Select the EXACT physical board in Arduino IDE. D0 is a board label, not GPIO0.
-// The six sensor outputs must be digital and safe for 3.3 V ESP32 inputs.
+// XIAO ESP32-C3. See ../IR.md for wiring and calibration.
+// Legacy hall_* telemetry names preserve the existing six edge bits.
 namespace NodeConfig {
-constexpr uint8_t HALL_PINS[6] = {D0, D1, D2, D3, D4, D5};
-constexpr bool HALL_ACTIVE_LOW = true;
-constexpr bool HALL_USE_PULLUP = true;  // Suitable for switches/open-collector outputs.
-constexpr uint32_t HALL_DEBOUNCE_MS = 25;
-
+constexpr uint8_t IR_INPUT = D1;
+constexpr uint8_t IR_SELECT[3] = {D2, D3, D4}; // S0 (LSB), S1, S2
+constexpr uint8_t IR_PINS[] = {IR_INPUT, IR_SELECT[0], IR_SELECT[1], IR_SELECT[2]};
+constexpr unsigned IR_SETTLE_US = 100;
+inline void beginIR() {
+  pinMode(IR_INPUT, INPUT);
+  for (auto pin : IR_SELECT) pinMode(pin, OUTPUT);
+}
+inline void selectIR(unsigned side) {
+  for (unsigned bit = 0; bit < 3; ++bit)
+    digitalWrite(IR_SELECT[bit], (side >> bit) & 1);
+  delayMicroseconds(IR_SETTLE_US);
+}
+constexpr uint32_t IR_SAMPLE_MS = 50, IR_DEBOUNCE_MS = 25;
+// Solar_V2 has external 10k pull-ups. A dark receiver can exceed ADC range.
+inline bool readIR(unsigned side) {
+  selectIR(side);
+  return digitalRead(IR_INPUT) == LOW;
+}
 // Automatic identity requires three SC16IS752 dual UARTs and separate 3.3 V
-// TX/RX/GND contacts on EACH edge. Match chip A/B ports to Hall D0/D1, D2/D3,
-// D4/D5. Cross TX to the mating edge's RX. Keep disabled until hardware exists.
+// TX/RX/GND contacts on EACH edge. Match chip A/B ports to IR Y0/Y1, Y2/Y3,
+// Y4/Y5. Cross TX to the mating edge's RX. Keep disabled until hardware exists.
 constexpr bool EDGE_IDENTITY_ENABLED = SOLAR_EDGE_IDENTITY_ENABLED != 0;
 constexpr uint8_t EDGE_SDA_PIN = SOLAR_EDGE_SDA_PIN, EDGE_SCL_PIN = SOLAR_EDGE_SCL_PIN;
 // A1/A0 straps: VDD/VDD, VDD/GND, GND/VDD (seven-bit addresses).
@@ -33,10 +47,9 @@ constexpr uint32_t EDGE_PEER_TIMEOUT_MS = 3000;
 constexpr uint32_t EDGE_MAX_SERVICE_GAP_MS = 250;
 constexpr uint32_t EDGE_RETRY_MS = 3000;
 
-// D6-D8 are reserved, but their actual circuit has not yet been confirmed.
-// Leave false until they are confirmed to be three active-low ID straps.
-// When false the firmware neither reads nor configures these three pins.
+// Solar_V2 routes D6-D8 to power nets. Isolate before powering the board.
 constexpr bool USE_HARDWARE_ID = false;
+static_assert(!USE_HARDWARE_ID, "Solar_V2 has no ID straps");
 constexpr uint8_t MANUAL_NODE_ID = 1;  // Assign a DIFFERENT ID (1-8) to every node.
 constexpr uint8_t HARDWARE_ID_PINS[3] = {D6, D7, D8};
 // Optional confirmed strap mode: D6=bit0, D7=bit1, D8=bit2; LOW=1.
@@ -46,7 +59,7 @@ constexpr uint32_t ID_STABLE_MS = 50;
 constexpr uint32_t ID_TIMEOUT_MS = 1000;
 
 // No relay has been confirmed. A real relay can use an otherwise unused GPIO.
-// All D0-D8 pins are reserved. Power always starts OFF when a relay is configured.
+// Reserve IR and ID pins. Power always starts OFF when a relay is configured.
 constexpr int POWER_RELAY_PIN = -1;
 constexpr bool RELAY_ACTIVE_HIGH = true;
 

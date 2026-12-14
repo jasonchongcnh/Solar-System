@@ -4,13 +4,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --check assets/js/theme.js && node --check assets/js/hall-neighbor-pairing.js && node --check assets/js/management-console.js && node --check assets/js/management-console-i18n.js && node --check assets/js/console-workspace.js && node --check scripts/build-daily-summary.mjs && node scripts/hall-neighbor-pairing-smoke.mjs && node scripts/array-path-smoke.mjs && node scripts/build-daily-summary.mjs && node scripts/responsive-smoke.mjs && node scripts/hardware-protocol-smoke.mjs && node scripts/neighbor-topology-smoke.mjs && node scripts/guided-neighbor-pairing-smoke.mjs && node scripts/quality-audit.mjs",
+    "test": "node --check assets/js/theme.js && node --check assets/js/hall-neighbor-pairing.js && node --check assets/js/management-console.js && node --check assets/js/management-console-i18n.js && node --check assets/js/console-workspace.js && node --check scripts/build-daily-summary.mjs && node scripts/hall-neighbor-pairing-smoke.mjs && node scripts/array-path-smoke.mjs && node scripts/array-lab-browser-smoke.mjs && node scripts/build-daily-summary.mjs && node scripts/responsive-smoke.mjs && node scripts/hardware-protocol-smoke.mjs && node scripts/hall-analog-smoke.mjs && node scripts/neighbor-topology-smoke.mjs && node scripts/guided-neighbor-pairing-smoke.mjs && node scripts/adc-neighbor-pairing-smoke.mjs && npm run test:audit && node scripts/quality-audit.mjs",
     "test:array": "node scripts/array-path-smoke.mjs",
+    "test:array:browser": "node scripts/array-lab-browser-smoke.mjs",
     "test:hardware": "node scripts/hardware-protocol-smoke.mjs",
+    "test:analog": "node scripts/hall-analog-smoke.mjs && node scripts/adc-neighbor-pairing-smoke.mjs",
     "test:neighbors": "node scripts/neighbor-topology-smoke.mjs",
-    "test:pairing": "node scripts/hall-neighbor-pairing-smoke.mjs && node scripts/guided-neighbor-pairing-smoke.mjs",
+    "test:pairing": "node scripts/hall-neighbor-pairing-smoke.mjs && node scripts/guided-neighbor-pairing-smoke.mjs && node scripts/adc-neighbor-pairing-smoke.mjs",
     "test:quality": "node scripts/quality-audit.mjs",
     "test:locale": "node scripts/quality-audit.mjs --locale-only",
+    "test:audit": "node scripts/console-hardware-audit-smoke.mjs && node scripts/console-state-audit-smoke.mjs && node scripts/console-workspace-audit-smoke.mjs && node scripts/console-device-audit-smoke.mjs",
     "build:icons": "node scripts/build-icons.mjs"
   },
   "devDependencies": {

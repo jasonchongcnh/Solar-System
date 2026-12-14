@@ -29,12 +29,14 @@ try {
   await page.waitForTimeout(250);
   const checks = await page.evaluate(() => {
     const mac = id => `02:11:22:33:44:${String(id).padStart(2, '0')}`;
-    const claim = (id, side, age = 0) => ({ id, side, boot_id: id * 101, mac: mac(id), age_ms: age });
+    const boots = {};
+    const boot = id => boots[id] ?? id * 101;
+    const claim = (id, side, age = 0) => ({ id, side, boot_id: boot(id), mac: mac(id), age_ms: age });
     let sequence = 0;
     const node = (id, side, peer, peerSide) => {
       const neighbors = Array(6).fill(null);
       neighbors[side] = claim(peer, peerSide);
-      return { type: 'telemetry', id, boot_id: id * 101, mac: mac(id), seq: ++sequence,
+      return { type: 'telemetry', id, boot_id: boot(id), mac: mac(id), seq: ++sequence,
         hall_mask: 1 << side, neighbor_detection: 'ready', edge_neighbors: neighbors,
         enabled: true, status: 'online', power_control_available: false, q: id === 1 ? 0 : 1, r: 0 };
     };
@@ -70,12 +72,16 @@ try {
     pair();
     const reboot = node(4, 5, 1, 2); reboot.boot_id++; publish(reboot);
     checks.peerReboot = state() === 'conflict' && edges.length === 0;
+    boots[4] = reboot.boot_id;
     pair();
     const noHall = node(4, 5, 1, 2); noHall.hall_mask = 0; noHall.edge_neighbors[5] = null; publish(noHall);
     checks.hallConflict = state() === 'conflict' && edges.length === 0;
     pair();
+    const beforeMissingBoot = deviceTelemetry.get(1);
     const noLocalBoot = node(1, 2, 4, 5); delete noLocalBoot.boot_id; publish(noLocalBoot);
-    checks.missingBootCleared = state() === 'invalid' && deviceTelemetry.get(1).bootId === null && edges.length === 0;
+    checks.missingBootRejected = deviceTelemetry.get(1) === beforeMissingBoot
+      && deviceTelemetry.get(1).bootId === boot(1)
+      && deviceTelemetry.get(1).lastReport === beforeMissingBoot.lastReport;
     pair();
     const noPayload = node(1, 2, 4, 5); delete noPayload.neighbor_detection; delete noPayload.edge_neighbors; publish(noPayload);
     checks.missingPayload = !deviceTelemetry.get(1).edgeNeighbors && state() === 'unavailable' && edges.length === 0;
@@ -120,9 +126,9 @@ try {
     pair();
     const disabled = node(1, 2, 4, 5); disabled.neighbor_detection = 'disabled'; disabled.edge_neighbors.fill(null); publish(disabled);
     checks.disabled = state() === 'disabled' && edges.length === 0;
-    disabled.neighbor_detection = 'hardware_error'; publish(disabled);
+    disabled.neighbor_detection = 'hardware_error'; disabled.seq = ++sequence; publish(disabled);
     checks.hardwareError = state() === 'hardware_error' && edges.length === 0;
-    disabled.neighbor_detection = 'ready'; publish(disabled);
+    disabled.neighbor_detection = 'ready'; disabled.seq = ++sequence; publish(disabled);
     checks.awaitingIdentity = state() === 'awaiting_identity' && edges.length === 0;
     pair();
     const lastReport = deviceTelemetry.get(4).lastReport;

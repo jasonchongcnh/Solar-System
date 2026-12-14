@@ -1,5 +1,7 @@
 # UNO R4 WiFi access point and XIAO ESP32-C3 MQTT nodes
 
+> **ESP32-C3 update** — Follow [IR wiring and calibration](IR.md) for both node sketches. Direct Hall pin assignments and Hall calibration instructions below apply only to older firmware.
+
 The **UNO R4 WiFi creates the Wi-Fi access point**. XIAO ESP32-C3 nodes and the computer running Mosquitto join that access point. No external router or Internet connection is required. Upload the current MQTT sketches to both the UNO and the nodes.
 
 ```text
@@ -28,9 +30,9 @@ The default network is **HexagonSolar-UNO-R4**, example password **hexagonsolar8
 
 To customize the network, copy `AccessPointSecrets.example.h` to ignored `AccessPointSecrets.h` in **both sketch folders**, then set identical `SOLAR_AP_SSID`, `SOLAR_AP_PASSWORD` and `SOLAR_AP_BROKER_HOST` values. Change the example password consistently before an installation. SSIDs must fit 1–32 bytes and passwords 8–63 bytes; neither may contain commas or control characters because the official connectivity-module command uses comma-separated arguments. Existing Secrets.h files remain private and supply MQTT username/password/port; their old `SOLAR_WIFI_SSID` and `SOLAR_MQTT_HOST` values are ignored in AP mode. Keep MQTT topic root and gateway identity consistent between sketches. MQTT username/password may remain empty for the isolated demonstration broker profile.
 
-Configure each node's `NodeConfig.h`: assign a unique `MANUAL_NODE_ID` from 1 through 8 and confirm GPIO mapping, Hall polarity and output voltage. D0–D5 remain six digital Hall inputs with 25 ms debounce; D6–D8 hardware-ID mode remains optional and disabled. No relay is assumed. Enable **USB CDC On Boot** on the XIAO ESP32-C3 so logging does not drive the wired D6/D7 pins.
+Configure each node's `NodeConfig.h`: assign a unique `MANUAL_NODE_ID` from 1 through 8 and confirm GPIO mapping and output voltage. The default now matches the **HAL49ESO analog sensors**: D0–D2 supply raw ADC and millivolt readings; D3–D5 are marked unavailable for analog measurement on this XIAO ESP32-C3. Presence remains unknown until a supported side has a configured baseline and valid sample. See [HALL-ANALOG.md](HALL-ANALOG.md) for readings and calibration. Use `SOLAR_HALL_ANALOG_MODE=0` only for actual digital Hall switches. D6–D8 hardware-ID mode remains optional and disabled. No relay is assumed. Enable **USB CDC On Boot** on the XIAO ESP32-C3 so logging does not drive the wired D6/D7 pins.
 
-To identify neighbors with the existing Hall switches, use **Device Management → Pair neighbors**. Attach one pair at a time and confirm the two module labels. The console saves an operator-confirmed map and asks for reconfirmation after a detected interruption. See [GUIDED-NEIGHBORS.md](GUIDED-NEIGHBORS.md). Leave `SOLAR_EDGE_IDENTITY_ENABLED` at `0`; no additional hardware or firmware change is required for guided pairing when live Hall telemetry is already working.
+To identify neighbors with valid Hall presence readings, use **Device Management → Pair neighbors**. Attach one pair at a time and confirm the two module labels. The console saves an operator-confirmed map and asks for reconfirmation after a detected interruption. See [GUIDED-NEIGHBORS.md](GUIDED-NEIGHBORS.md). For analog sensors, configure and verify supported-side baselines first; unknown or unsupported sides cannot be paired. Leave `SOLAR_EDGE_IDENTITY_ENABLED` at `0` when no edge identity hardware is fitted.
 
 For a future upgrade to automatic electronic identification, the optional six-port UART hardware can be enabled in `NodeConfig.h`. See [NEIGHBOR-DETECTION.md](NEIGHBOR-DETECTION.md) for its wiring. This hardware is not required for guided pairing.
 

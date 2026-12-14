@@ -37,7 +37,10 @@ try {
   await page.waitForFunction(() => getComputedStyle(document.getElementById('loginOverlay')).visibility === 'hidden');
   await page.locator('#btnPairNeighbors').click();
   await page.locator('#btnStartGuidedPairing').click();
-  assert.equal(await page.evaluate(() => getGuidedPairingEngine().getSession().state), 'idle', 'A real transport is required before pairing');
+  assert.deepEqual(await page.evaluate(() => ({
+    reason: getGuidedPairingEngine().getSession().reason,
+    links: getGuidedPairingEngine().getLinks().length
+  })), { reason: 'gateway_disconnected', links: 0 }, 'A real transport is required before pairing');
   await page.keyboard.press('Escape');
 
   async function installFixture(masks = { 1: 0, 4: 0, 6: 0 }) {

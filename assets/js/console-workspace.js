@@ -113,7 +113,7 @@
   let chartIds = '';
   function refreshWorkspace() {
     const records = getDeviceRecords();
-    const active = records.filter(record => record.status === 'online' && !isRecordStale(record)).length;
+    const active = records.filter(record => record.status === 'online' && record.enabled !== false && !isRecordStale(record)).length;
     const offline = records.filter(record => record.status === 'offline' || isRecordStale(record)).length;
     const percent = records.length ? Math.round(active / records.length * 100) : 0;
     set('workspaceActivePercent', `${percent}%`);
@@ -147,10 +147,11 @@
           <span>H-${String(record.id).padStart(2, '0')}</span><span class="telemetry-chart-track"><span class="telemetry-chart-fill" style="display:block;width:0"></span></span><span class="reading-value">--</span>
         </button>`).join('') : '<p class="sample-note">尚無遙測資料</p>';
     }
-    const max = Math.max(1, ...visible.filter(record => hasMeasurement(record, 'power')).map(record => record.power));
+    const availablePower = record => record.status !== 'offline' && !isRecordStale(record) && hasMeasurement(record, 'power');
+    const max = Math.max(1, ...visible.filter(availablePower).map(record => record.power));
     for (const record of visible) {
       const row = container.querySelector(`[data-reading="${record.id}"]`);
-      const available = !isRecordStale(record) && hasMeasurement(record, 'power');
+      const available = availablePower(record);
       const value = available ? record.power.toFixed(1) : '--';
       if (row.querySelector('.reading-value').textContent !== value) row.querySelector('.reading-value').textContent = value;
       row.querySelector('.telemetry-chart-fill').style.width = `${available ? Math.max(0, record.power / max * 100) : 0}%`;

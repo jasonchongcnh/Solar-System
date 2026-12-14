@@ -194,4 +194,185 @@ for (const extra of [{ hallMask: undefined }, { hallMask: 64 }, { mac: 'invalid'
   engine.update([record(1, 0, 999, 2900), record(2, 8, 5, 2900)], true, 2900);
   check(engine.getLinks(2900)[0].active, true, 'a retired boot replay cannot change the currently confirmed module state');
 }
-console.log(`Guided Hall neighbor pairing passed: ${checks} checks`);
+{
+  const engine = globalThis.HallNeighborPairing.create();
+  const unknown = [record(1, 0, 1, 1000, { hallValidMask: 0 }), record(2, 0, 1, 1000, { hallValidMask: 0 })];
+  check(engine.start(unknown, true, 1000), { ok: false, reason: 'hall_unavailable' }, 'two live analog nodes with no calibrated presence cannot start pairing');
+  check(engine.confirm(2600).ok, false, 'raw analog values without a valid presence bit cannot produce a pair');
+}
+{
+  const engine = globalThis.HallNeighborPairing.create();
+  const base = [record(1, 0, 1, 1000, { hallValidMask: 7 }), record(2, 0, 1, 1000, { hallValidMask: 7 }), record(3, 0, 1, 1000, { hallValidMask: 0 })];
+  check(engine.start(base, true, 1000).ok, true, 'partly supported analog nodes can pair known sides without inventing unsupported inputs');
+  engine.update([record(1, 1, 2, 1100, { hallValidMask: 7 }), record(2, 2, 2, 1100, { hallValidMask: 7 }), record(3, 0, 2, 1100, { hallValidMask: 0 })], true, 1100);
+  const result = engine.confirm(2600);
+  check(result.ok, true, 'two stable known analog sides can be explicitly paired');
+  check(engine.getSide(1, 0, 2600).neighbor, { id: 2, side: 1 }, 'partial validity preserves the correct side mapping');
+  check(engine.getSide(1, 3, 2600), null, 'unknown analog sides never acquire an identity');
+  engine.update([record(1, 0, 3, 2700, { hallValidMask: 6 }), record(2, 2, 3, 2700, { hallValidMask: 7 })], true, 2700);
+  check(engine.getLinks(2700)[0].reason, 'hall_unavailable', 'an active pairing loses confidence when its analog presence becomes unknown');
+  engine.update([record(1, 1, 4, 2800, { hallValidMask: 7 }), record(2, 2, 4, 2800, { hallValidMask: 7 })], true, 2800);
+  check(engine.getLinks(2800)[0].active, false, 'restoring analog validity cannot silently reactivate an old pairing');
+  check(engine.reconfirm(result.link.id, 2800).ok, true, 'explicit reconfirmation can restore two valid analog endpoints');
+}
+{
+  const engine = globalThis.HallNeighborPairing.create();
+  engine.start([record(1, 0, 1, 1000, { hallValidMask: 3 }), record(2, 0, 1, 1000, { hallValidMask: 3 })], true, 1000);
+  engine.update([record(1, 1, 2, 1100, { hallValidMask: 7 }), record(2, 2, 2, 1100, { hallValidMask: 3 })], true, 1100);
+  check(engine.getSession(2600).reason, 'hall_unavailable', 'a change in known analog sides invalidates the baseline instead of becoming a new edge event');
+  check(engine.confirm(2600).ok, false, 'a changed analog baseline cannot be confirmed');
+}
+for (const hallValidMask of [-1, 64, true, '7', 1.5]) {
+  const { engine } = pairedFixture();
+  engine.update([record(1, 1, 3, 2700, { hallValidMask }), record(2, 8, 3, 2700)], true, 2700);
+  check(engine.getLinks(2700)[0].active, false, 'a malformed validity mask revokes confidence');
+}
+{
+  const { engine } = pairedFixture();
+  engine.update([record(1, 1, 3, 2700, { hallValidMask: 2 }), record(2, 8, 3, 2700)], true, 2700);
+  check(engine.getLinks(2700)[0].active, false, 'a Hall mask cannot claim a magnet on an unknown side');
+}
+// Automatic ADC pairing deliberately starts from raw samples with no firmware
+// zero-field baseline or magnetic-presence mask. Positive and negative changes
+// on distinct nodes are correlated in receipt time, then saved without confirm.
+const analogRecord = (id, raws = [2500, 2500, 2500], sequence = 1, at = 1000, extra = {}) => record(id, 0, sequence, at, {
+  hallValidMask: 0, hallMode: 'analog', hallSampleCurrent: true,
+  hallAnalog: Array.from({ length: 6 }, (_, side) => side < 3
+    ? { raw: raws[side], mv: 1650, status: 'ok' }
+    : { raw: null, mv: null, status: side === 3 ? 'adc2_unsupported' : 'no_adc' }), ...extra
+});
+function autoFixture() {
+  const engine = globalThis.HallNeighborPairing.create({ autoAnalog: true, freshMs: 10000 });
+  engine.update([analogRecord(1), analogRecord(2), analogRecord(3)], true, 1000);
+  check(engine.getSession(1000).reason, 'waiting_for_adc_changes', 'automatic pairing learns initial live ADC values without presence bits');
+  return engine;
+}
+function autoChange(engine, at = 1100, third = [2500, 2500, 2500], extraA = {}, extraB = {}) {
+  engine.update([analogRecord(1, [2700, 2500, 2500], 2, at, extraA), analogRecord(2, [2500, 2300, 2500], 2, at, extraB), analogRecord(3, third, 2, at)], true, at);
+}
+function autoPaired() {
+  const engine = autoFixture(); autoChange(engine);
+  check(engine.getLinks(1100).length, 0, 'a single changed ADC packet does not immediately pair');
+  engine.update([analogRecord(1, [2700, 2500, 2500], 3, 2100), analogRecord(2, [2500, 2300, 2500], 3, 2100), analogRecord(3, undefined, 3, 2100)], true, 2100);
+  check(engine.getLinks(2599).length, 0, 'correlation waits for the full ambiguity window');
+  const links = engine.getLinks(2600);
+  check(links.length, 1, 'two sustained opposite-polarity ADC changes automatically create one link');
+  check(links[0].active, true, 'ADC link is active with hall_valid_mask zero');
+  check(links[0].method, 'adc', 'ADC inference is distinct from operator confirmation');
+  return engine;
+}
+{
+  const engine = autoPaired();
+  check(engine.getSide(1, 0, 2600).neighbor, { id: 2, side: 1 }, 'ADC side mapping identifies both module and actual changed channel');
+  check(engine.getSide(2, 1, 2600).method, 'adc', 'ADC mapping is reciprocal and marked as inference');
+  check(engine.drainEvents().map(event => event.type), ['paired'], 'automatic pairing emits one persistence event');
+  check(engine.drainEvents(), [], 'automatic pairing event is consumed once');
+  check(engine.exportSavedLinks()[0].baselineRaw, [2500, 2500], 'ADC baseline evidence is saved in endpoint order');
+  const reloaded = globalThis.HallNeighborPairing.create({ autoAnalog: true, savedLinks: engine.exportSavedLinks() });
+  reloaded.update([analogRecord(1, [2700, 2500, 2500]), analogRecord(2, [2500, 2300, 2500])], true, 1000);
+  check(reloaded.getLinks(1000)[0].active, false, 'loaded ADC mappings do not invent a fresh attachment event');
+  check(engine.confirm(2600).ok, false, 'manual confirm remains guarded when no guided candidate exists');
+}
+for (const [name, a, b, c, expected] of [
+  ['small ADC noise', [2550, 2500, 2500], [2500, 2450, 2500], [2500, 2500, 2500], 'waiting_for_adc_changes'],
+  ['only one module changes', [2700, 2500, 2500], [2500, 2500, 2500], [2500, 2500, 2500], 'adc_no_match'],
+  ['two channels on one module', [2700, 2700, 2500], [2500, 2500, 2500], [2500, 2500, 2500], 'same_module_edges'],
+  ['three modules change together', [2700, 2500, 2500], [2500, 2300, 2500], [2700, 2500, 2500], 'too_many_edges']
+]) {
+  const engine = autoFixture();
+  engine.update([analogRecord(1, a, 2, 1100), analogRecord(2, b, 2, 1100), analogRecord(3, c, 2, 1100)], true, 1100);
+  engine.update([analogRecord(1, a, 3, 2100), analogRecord(2, b, 3, 2100), analogRecord(3, c, 3, 2100)], true, 2100);
+  check(engine.getLinks(2600).length, 0, `${name} cannot create an ADC link`);
+  check(engine.getSession(2600).reason, expected, `${name} explains why it did not pair`);
+}
+{
+  const engine = autoFixture();
+  engine.update([analogRecord(1, [2700, 2500, 2500], 2, 1100), analogRecord(2, undefined, 2, 1100)], true, 1100);
+  engine.update([analogRecord(1, [2700, 2500, 2500], 3, 3100), analogRecord(2, [2500, 2300, 2500], 3, 3100)], true, 3100);
+  engine.update([analogRecord(1, [2700, 2500, 2500], 4, 4100), analogRecord(2, [2500, 2300, 2500], 4, 4100)], true, 4100);
+  check(engine.getLinks(4600).length, 0, 'changes separated beyond the coincidence window never pair');
+}
+{
+  const engine = autoFixture(); autoChange(engine);
+  engine.update([analogRecord(1, [2700, 2500, 2500], 2, 2100), analogRecord(2, [2500, 2300, 2500], 2, 2100)], true, 2100);
+  check(engine.getLinks(2600).length, 0, 'duplicate sequences cannot count as sustained ADC observations');
+  engine.update([analogRecord(1, undefined, 3, 2700), analogRecord(2, undefined, 3, 2700)], true, 2700);
+  check(engine.getLinks(2700).length, 0, 'a voltage pulse that returns to baseline does not become a link');
+}
+for (const [name, mutation, reason] of [
+  ['return to baseline', {}, 'hall_cleared'],
+  ['saturation', { hallAnalog: analogRecord(1, [4095, 2500, 2500]).hallAnalog }, 'hall_unavailable'],
+  ['failed conversion', { hallAnalog: analogRecord(1).hallAnalog.map((sample, side) => side ? sample : { raw: null, mv: null, status: 'read_error' }) }, 'hall_unavailable'],
+  ['stale ADC flag', { hallSampleCurrent: false }, 'hall_unavailable'],
+  ['boot change', { bootId: 999 }, 'node_restarted'],
+  ['MAC replacement', { mac: address(8) }, 'module_identity_changed'],
+  ['offline node', { status: 'offline' }, 'node_unavailable']
+]) {
+  const engine = autoPaired();
+  engine.update([analogRecord(1, name === 'return to baseline' ? undefined : [2700, 2500, 2500], 4, 2700, mutation), analogRecord(2, [2500, 2300, 2500], 4, 2700)], true, 2700);
+  check(engine.getLinks(2700)[0].active, false, `${name} invalidates an ADC link`);
+  check(engine.getLinks(2700)[0].reason, reason, `${name} keeps its failure reason`);
+}
+{
+  const engine = autoPaired();
+  engine.update([analogRecord(1, [2700, 2500, 2500], 4, 2700), analogRecord(2, [2500, 2300, 2500], 4, 2700)], false, 2700);
+  check(engine.getLinks(2700)[0].reason, 'gateway_disconnected', 'disconnect revokes ADC confidence');
+  engine.update([analogRecord(1, [2700, 2500, 2500], 4, 2700), analogRecord(2, [2500, 2300, 2500], 4, 2700)], true, 2800);
+  check(engine.getLinks(2800)[0].active, false, 'cached pre-reconnect data cannot restore an ADC link');
+  check(engine.reconfirm(engine.getLinks(2800)[0].id, 2800).ok, false, 'manual reconfirm requires fresh connection-epoch samples');
+}
+{
+  const engine = autoPaired();
+  check(engine.getLinks(12100)[0].reason, 'telemetry_stale', 'ADC link expires after the configured freshness limit');
+  engine.update([analogRecord(1, undefined, 4, 12200), analogRecord(2, undefined, 4, 12200)], true, 12200);
+  check(engine.getSession(12200).reason, 'waiting_for_adc_changes', 'fresh separated ADC baselines clear the stale monitoring message');
+  engine.update([analogRecord(1, [2700, 2500, 2500], 5, 12300), analogRecord(2, [2500, 2300, 2500], 5, 12300)], true, 12300);
+  engine.update([analogRecord(1, [2700, 2500, 2500], 6, 13300), analogRecord(2, [2500, 2300, 2500], 6, 13300)], true, 13300);
+  check(engine.getLinks(13800)[0].active, true, 'fresh separated baselines and a new correlated attachment recover automatically after staleness');
+  check(engine.getLinks(13800).length, 1, 'reactivation reuses the same saved ADC map');
+}
+{
+  const engine = autoFixture();
+  autoChange(engine, 1100, undefined, { pairingEligible: false });
+  check(engine.getLinks(2600).length, 0, 'demo-excluded analog samples cannot supply a pairing endpoint');
+  const rawOnly = analogRecord(1).hallAnalog.map(sample => sample.raw === null ? sample : { raw: sample.raw, mv: null, status: 'voltage_unavailable' });
+  const noCalibration = globalThis.HallNeighborPairing.create({ autoAnalog: true });
+  noCalibration.update([analogRecord(1, undefined, 1, 1000, { hallAnalog: rawOnly }), analogRecord(2)], true, 1000);
+  check(noCalibration.start([analogRecord(1, undefined, 1, 1000, { hallAnalog: rawOnly }), analogRecord(2)], true, 1000).ok, true, 'raw ADC pairing does not require calibrated millivolts');
+}
+{
+  const engine = autoFixture(); autoChange(engine);
+  engine.update([analogRecord(1, [2700, 2500, 2500], 3, 2100), analogRecord(2, [2500, 2300, 2500], 3, 2100), analogRecord(3, [2700, 2500, 2500], 3, 2100)], true, 2100);
+  check(engine.getLinks(2600).length, 0, 'a third endpoint arriving during the full coincidence window cancels the whole correlation');
+  check(engine.getSession(2600).reason, 'too_many_edges', 'third-endpoint ambiguity is visible to the operator');
+}
+{
+  const engine = autoFixture(); autoChange(engine);
+  const failed = analogRecord(1).hallAnalog.map((sample, side) => side ? sample : { raw: null, mv: null, status: 'read_error' });
+  engine.update([analogRecord(1, undefined, 3, 1200, { hallAnalog: failed }), analogRecord(2, undefined, 3, 1200)], true, 1200);
+  check(engine.getLinks(2600).length, 0, 'a failed conversion interrupts a pending ADC pair');
+  engine.update([analogRecord(1, undefined, 4, 2700), analogRecord(2, undefined, 4, 2700)], true, 2700);
+  check(engine.getSession(2700).reason, 'waiting_for_adc_changes', 'fresh recovered ADC samples clear the failed-reading monitoring message');
+  engine.update([analogRecord(1, [2700, 2500, 2500], 5, 2800), analogRecord(2, [2500, 2300, 2500], 5, 2800)], true, 2800);
+  engine.update([analogRecord(1, [2700, 2500, 2500], 6, 3800), analogRecord(2, [2500, 2300, 2500], 6, 3800)], true, 3800);
+  check(engine.getLinks(4300)[0]?.active, true, 'recovered separated ADC readings and a new attachment can pair without a page reload');
+}
+{
+  const engine = autoFixture(); autoChange(engine, 1100, undefined, {}, { mac: address(1) });
+  check(engine.getLinks(2600).length, 0, 'two node IDs advertising the same MAC never form an automatic ADC pair');
+}
+for (const reset of ['start', 'cancel']) {
+  const engine = autoPaired(); engine.drainEvents();
+  const held = [analogRecord(1, [2700, 2500, 2500], 4, 2700), analogRecord(2, [2500, 2300, 2500], 4, 2700)];
+  if (reset === 'start') check(engine.start(held, true, 2700).ok, true, 'restart monitoring accepts fresh held ADC samples');
+  else { engine.update(held, true, 2700); engine.cancel(); }
+  engine.update([analogRecord(1, [2700, 2500, 2500], 5, 2800), analogRecord(2, [2500, 2300, 2500], 5, 2800)], true, 2800);
+  engine.update([analogRecord(1, undefined, 6, 2900), analogRecord(2, undefined, 6, 2900)], true, 2900);
+  engine.update([analogRecord(1, undefined, 7, 3900), analogRecord(2, undefined, 7, 3900)], true, 3900);
+  check(engine.getLinks(4400)[0].active, false, `${reset} while attached cannot invert attachment and detachment`);
+  check(engine.drainEvents().length, 0, `${reset} does not create another ADC event from the held pair or its detachment`);
+  engine.update([analogRecord(1, [2700, 2500, 2500], 8, 4500), analogRecord(2, [2500, 2300, 2500], 8, 4500)], true, 4500);
+  engine.update([analogRecord(1, [2700, 2500, 2500], 9, 5500), analogRecord(2, [2500, 2300, 2500], 9, 5500)], true, 5500);
+  check(engine.getLinks(6000)[0].active, true, `${reset} preserves automatic detection of a later real reattachment`);
+}
+console.log(`Guided and automatic ADC neighbor pairing passed: ${checks} checks`);
