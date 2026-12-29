@@ -1,55 +1,18 @@
-# Hall-sensor node and ESP-NOW gateway
+# IR-sensor node and ESP-NOW gateway
 
-> **ESP32-C3 update** — Follow [IR wiring and calibration](IR.md) for both node sketches. Direct Hall pin assignments and Hall calibration instructions below apply only to older firmware.
 
 For the UNO R4 WiFi access point with XIAO ESP32-C3 MQTT nodes and a broker computer joined to the UNO AP, follow [MQTT.md](MQTT.md) instead. This page documents the legacy ESP-NOW architecture.
 
 These sketches replace the original solar-node demonstration firmware. Flash **both** ends: the new versioned binary protocol is deliberately incompatible with the old untyped packets. The browser interface remains newline JSON at 115200 baud, or JSON messages over WebSocket port 81.
 
-## Hardware information still needed
+## Solar V2 wiring
 
-The exact node board, Hall sensor model/output type, and D6–D8 circuit were not specified. Do not infer GPIO numbers from the printed D labels. This implementation assumes **six digital Hall switches detecting magnetic presence**, not six analog current sensors or high-speed pulse counters. Check `NodeConfig.h` before uploading.
-
-- D0–D5 are read as digital Hall inputs, in that order. Default: active LOW with internal pull-ups and 25 ms debounce. Each input must stay stable for the debounce interval. Use a 3.3 V-compatible signal and a common ground; a 5 V module's output may need level shifting. Change polarity/input mode to match the sensor.
-- D6–D8 are reserved. Hardware-ID mode is **off by default**, so the firmware leaves these pins untouched. Manual ID defaults to 1; assign a unique ID from 1 to 8 to each node.
-- If D6–D8 really are three ID switches/jumpers, enable hardware-ID mode in `NodeConfig.h`. They are sampled at startup; reset after changing them. If they have another purpose, leave that mode disabled and describe the circuit before assigning it.
-- No voltage divider, temperature sensor, current sensor, power relay or status LED is assumed. There are no writes to the old GPIO26/GPIO2 assignments. The optional relay pin defaults to disabled; requests to switch power then fail explicitly.
-
-Example **only if the board is Seeed XIAO ESP32C3**:
-
-| Printed pin | ESP32-C3 GPIO | Role |
-| --- | ---: | --- |
-| D0 | 2 | Hall 0 / mask bit 0 |
-| D1 | 3 | Hall 1 / mask bit 1 |
-| D2 | 4 | Hall 2 / mask bit 2 |
-| D3 | 5 | Hall 3 / mask bit 3 |
-| D4 | 6 | Hall 4 / mask bit 4 |
-| D5 | 7 | Hall 5 / mask bit 5 |
-| D6 | 21 | Optional ID bit 0 |
-| D7 | 20 | Optional ID bit 1 |
-| D8 | 8 | Optional ID bit 2 |
-
-Use **USB CDC On Boot: Enabled** on native-USB boards. UART0 on XIAO ESP32C3 shares D6/D7. GPIO2 and GPIO8 are boot-strapping pins: firmware cannot fix a circuit that prevents the chip from booting. Check switch/sensor levels during reset against the [manufacturer's pin and boot documentation](https://wiki.seeedstudio.com/XIAO_ESP32C3_Getting_Started/). Other ESP32 boards have different D-pin mappings; generic ESP32 Dev Module does not provide these aliases.
-
-For the optional active-LOW ID circuit, each switch connects its pin to GND when closed and uses a pull-up when open. LOW contributes 1; `nodeId = 1 + bit0 + 2*bit1 + 4*bit2`.
-
-| Node ID | D8 (bit 2) | D7 (bit 1) | D6 (bit 0) |
-| ---: | --- | --- | --- |
-| 1 | HIGH | HIGH | HIGH |
-| 2 | HIGH | HIGH | LOW |
-| 3 | HIGH | LOW | HIGH |
-| 4 | HIGH | LOW | LOW |
-| 5 | LOW | HIGH | HIGH |
-| 6 | LOW | HIGH | LOW |
-| 7 | LOW | LOW | HIGH |
-| 8 | LOW | LOW | LOW |
-
-This logical truth table does not certify that all switch positions are electrically safe on a particular board's boot-strapping pins.
+Follow [Solar V2 wiring](IR.md) before connecting power. The receiver multiplexer uses D1 for Z and D2–D4 for S0–S2. Enable USB CDC On Boot. Use a unique manual ID (1–8) for each board. D6–D8 are reserved and hardware ID is disabled. Relay control defaults to disabled.
 
 ## Connection
 
 ```text
-6 digital Hall switches -> node -> ESP-NOW channel 1 -> gateway -> USB -> console
+6 IR receivers via 74HC4051D -> node -> ESP-NOW channel 1 -> gateway -> USB -> console
                                                        |
                                                        +-> Wi-Fi AP / WebSocket -> console
 ```
@@ -101,15 +64,15 @@ The gateway serves WebSocket data, not a copy of the complete console site. An H
 
 ## Data and commands
 
-Hall readings are present/absent states, with bit 0 = D0 through bit 5 = D5. `halls` lists those six booleans. Presence alone does not reveal a neighboring module's ID or orientation. Default q/r positions match the console's initial layout; they are configured display positions, not measured topology. The firmware rejects `set_path` because no inspection robot or path executor is implemented.
+IR readings are present/absent states, with bit 0 = Y0 through bit 5 = Y5. `ir_channels` lists those six booleans. Presence alone does not reveal a neighboring module's ID or orientation. Default q/r positions match the console's initial layout; they are configured display positions, not measured topology. The firmware rejects `set_path` because no inspection robot or path executor is implemented.
 
 Example telemetry shape (MAC/RSSI below are illustrative):
 
 ```json
-{"type":"telemetry","id":1,"q":0,"r":0,"hall_mask":5,"halls":[true,false,true,false,false,false],"config_bits":null,"power_control_available":false,"enabled":true,"status":"online","voltage":null,"current":null,"power":null,"temp":null,"rssi":-61,"mac":"02:00:00:00:00:01","uptime":42,"seq":12,"boot_id":1234}
+{"type":"telemetry","id":1,"q":0,"r":0,"ir_mask":5,"ir_channels":[true,false,true,false,false,false],"config_bits":null,"power_control_available":false,"enabled":true,"status":"online","voltage":null,"current":null,"power":null,"temp":null,"rssi":-61,"mac":"02:00:00:00:00:01","uptime":42,"seq":12,"boot_id":1234}
 ```
 
-Without a configured relay, `enabled:true` means that sensing is running; it does not assert that a power output is switched on. Missing measurements are JSON `null`, not invented zeros or retained simulation values. The console displays unavailable measurements as `--`. Existing demo energy calculations are not a calibrated metering system; this Hall-only firmware does not generate electrical/temperature data.
+Without a configured relay, `enabled:true` means that sensing is running; it does not assert that a power output is switched on. Missing measurements are JSON `null`, not invented zeros or retained simulation values. The console displays unavailable measurements as `--`. Existing demo energy calculations are not a calibrated metering system; this IR-only firmware does not generate electrical/temperature data.
 
 | Command | Behavior |
 | --- | --- |
@@ -125,11 +88,11 @@ Without a configured relay, `enabled:true` means that sensing is running; it doe
 
 Compilation and browser tests cannot measure radio reliability or certify wiring. Before use:
 
-1. Start a gateway and one node; confirm `ready`, real node MAC/RSSI, six Hall states, and unavailable electrical readings.
-2. Move a magnet to each input separately. Confirm D0–D5 ordering and polarity; check that contact bounce does not create repeated changes.
-3. If hardware-ID mode is appropriate, verify all intended switch settings and reset/boot behavior; make every node ID unique.
+1. Start a gateway and one node; confirm `ready`, real node MAC/RSSI, six IR states, and unavailable electrical readings.
+2. Illuminate one receiver at a time. Verify Y0–Y5 order and check for cross-talk.
+3. Verify every node has a unique manual ID.
 4. Power-cycle the gateway, then the node. Verify automatic rediscovery; disconnect the node and confirm stale data is shown without invented updates.
-5. Try an unsupported power command with the default Hall-only configuration; it must fail. With a correctly configured relay, verify OFF startup, command ACKs, and the actual load state separately.
+5. Try an unsupported power command with the default IR-only configuration; it must fail. With a correctly configured relay, verify OFF startup, command ACKs, and the actual load state separately.
 6. Repeat with all nodes and with USB/WebSocket clients. Temporarily move a node out of range and verify bounded retries and recovery.
 
 See [REVIEW.md](REVIEW.md) for the problems found in the originals and the implementation limits.

@@ -62,7 +62,7 @@ try {
       const packet = id => ({
         type: 'telemetry', id, seq: sequences[id] = (sequences[id] || 0) + 1,
         boot_id: boots[id] || 1000 + id, mac: `02:11:22:33:44:${String(id).padStart(2, '0')}`,
-        hall_mask: masks[id], neighbor_detection: 'disabled', edge_neighbors: Array(6).fill(null),
+        ir_mask: masks[id], neighbor_detection: 'disabled', edge_neighbors: Array(6).fill(null),
         enabled: true, status: 'online', power_control_available: false,
         q: id === 1 ? 0 : id === 4 ? 1 : 2, r: 0
       });
@@ -85,8 +85,8 @@ try {
   assert.equal(await page.evaluate(() => getGuidedPairingEngine().getSession().state), 'waiting');
   await page.evaluate(() => { pairingSmoke.masks[1] = 4; pairingSmoke.masks[4] = 32; pairingSmoke.sample(100); pairingSmoke.tick(1600); });
   await page.waitForFunction(() => !document.getElementById('btnConfirmGuidedPairing').disabled);
-  assert.match(await page.locator('#guidedPairingCandidate').textContent(), /HEX-01 D2.*HEX-04 D5/);
-  assert.equal(await page.evaluate(() => getGuidedPairingEngine().getLinks().length), 0, 'Two Hall changes alone must not create a pairing');
+  assert.match(await page.locator('#guidedPairingCandidate').textContent(), /HEX-01 Y2.*HEX-04 Y5/);
+  assert.equal(await page.evaluate(() => getGuidedPairingEngine().getLinks().length), 0, 'Two IR changes alone must not create a pairing');
   await page.locator('#btnConfirmGuidedPairing').click();
   assert.deepEqual(await page.evaluate(() => ({
     kind: getNeighborSideState(1, 2).kind, count: edges.length, dashed: edges[0]?.operatorPaired,

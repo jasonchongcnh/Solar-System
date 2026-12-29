@@ -72,7 +72,7 @@ async function auditChinese(page, label) {
       for (const name of ['title', 'placeholder', 'aria-label']) if (element.hasAttribute(name)) texts.add(element.getAttribute(name));
     });
     // Product/protocol names, account IDs, units and literal examples are not UI prose.
-    const technical = /\b(?:Hexagon Solar|HEXAGON SOLAR|HexagonSolar\/1|HexagonSolar-BaseGateway|HexagonSolar-UNO-R4|XIAO|Mosquitto|UNO|MQTT|wss?|UnoAccessPoint\.h|AccessPointConfig\.h|AccessPointSecrets\.example\.h|MqttSettings\.h|MqttSupport\.h|Secrets\.example\.h|EdgeIdentity\.h|Sc16is752\.h|HallAnalog\.h|ADC|ESP-NOW|ESP32|Web Serial|WebSocket|USB Serial|USB|Wi-Fi|HTTP|HTTPS|localhost|Chrome|Edge|Firefox|Safari|JSON|CSV|MAC|IP|RSSI|GPIO|MPPT|OVP|OTP|LM2596|Buck|CO2|kWh|dBm|baud|admin|operator|guest|README|SolarProtocol\.h|GatewayConfig\.h|NodeConfig\.h|firmware|ino|HEX-\d+|Base-\d+|HS1|ACK|RX|TX|success|true|false)\b/gi;
+    const technical = /\b(?:Hexagon Solar|HEXAGON SOLAR|HexagonSolar\/1|HexagonSolar-BaseGateway|HexagonSolar-UNO-R4|XIAO|Mosquitto|UNO|MQTT|wss?|UnoAccessPoint\.h|AccessPointConfig\.h|AccessPointSecrets\.example\.h|MqttSettings\.h|MqttSupport\.h|Secrets\.example\.h|EdgeIdentity\.h|Sc16is752\.h|IR|ESP-NOW|ESP32|Web Serial|WebSocket|USB Serial|USB|Wi-Fi|HTTP|HTTPS|localhost|Chrome|Edge|Firefox|Safari|JSON|CSV|MAC|IP|RSSI|GPIO|MPPT|OVP|OTP|LM2596|Buck|CO2|kWh|dBm|baud|admin|operator|guest|README|SolarProtocol\.h|GatewayConfig\.h|NodeConfig\.h|firmware|ino|HEX-\d+|Base-\d+|HS1|ACK|RX|TX|success|true|false)\b/gi;
     return [...texts].filter(text => {
       const prose = text.replace(/\b[\w.+-]+@[\w.-]+\.[A-Za-z]+\b/g, '').replace(/(?:https?|wss?):\/\/\S+/g, '').replace(/\{[^\n]*\}/g, '').replace(/\b(?:Enter|Shift|Tab|Escape|Ctrl|Alt)\b/g, '').replace(technical, '');
       return /[A-Za-z]{3,}(?:[-'][A-Za-z]+)*/.test(prose);
@@ -290,9 +290,9 @@ try {
         await page.keyboard.press('Space');
         assert.notEqual(await toggle.getAttribute('aria-checked'), checked, 'Keyboard switch failed');
         await page.evaluate(() => navigateTo('overview'));
-        await page.evaluate(() => parseHardwarePacket(JSON.stringify({type:'telemetry',id:1,hall_mask:1,power_control_available:false})));
+        await page.evaluate(() => parseHardwarePacket(JSON.stringify({type:'telemetry',id:1,ir_mask:1,power_control_available:false})));
         const power = await page.locator('[data-reading="1"] .reading-value').textContent();
-        assert.equal(power, '--', 'Hall-only packet fabricated electrical data');
+        assert.equal(power, '--', 'IR-only packet fabricated electrical data');
         if ([390, 1440].includes(width)) {
           // Test-only credentials and sessions never leave this isolated browser.
           await page.evaluate(async () => {
@@ -463,7 +463,7 @@ try {
   assert.deepEqual(violations, [], `Accessibility failures: ${violations.join('; ')}`);
   await writeFile(path.join(output, 'results.json'), JSON.stringify({ views: results.length, roleSwitches, accessibilityScans: accessibility.length, localizationChecks: localization.length, errors, results }, null, 2));
   if (inspectLocales) console.log(JSON.stringify(localization.filter(item => item.untranslated.length), null, 2));
-  console.log(screenshotsOnly ? `Screenshot audit passed: ${results.length} responsive views.` : `Quality audit passed: ${results.length} responsive views; ${roleSwitches} verified role upgrades; ${accessibility.length} accessibility scans; ${localization.length} localization checks; theme persistence, search, dialog focus, keyboard controls, canvas pixels, and Hall telemetry verified.`);
+  console.log(screenshotsOnly ? `Screenshot audit passed: ${results.length} responsive views.` : `Quality audit passed: ${results.length} responsive views; ${roleSwitches} verified role upgrades; ${accessibility.length} accessibility scans; ${localization.length} localization checks; theme persistence, search, dialog focus, keyboard controls, canvas pixels, and IR telemetry verified.`);
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();

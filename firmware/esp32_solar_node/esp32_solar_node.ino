@@ -35,7 +35,7 @@ constexpr uint8_t ACK_CAPACITY = 8;
 constexpr uint32_t RADIO_GAP_MS = 5;
 struct RxFrame { uint8_t mac[6], length, data[MAX_PACKET_SIZE]; };
 struct PendingAck { uint8_t mac[6]; ControlAck packet; };
-struct HallInput { bool candidate, stable; uint32_t changedAt; };
+struct IRInput { bool candidate, stable; uint32_t changedAt; };
 
 portMUX_TYPE radioMux = portMUX_INITIALIZER_UNLOCKED;
 RxFrame rxQueue[RX_CAPACITY];
@@ -44,12 +44,12 @@ bool txBusy = false, txCompleted = false;
 uint8_t txBuffer[MAX_PACKET_SIZE];
 PendingAck ackQueue[ACK_CAPACITY];
 uint8_t ackHead = 0, ackTail = 0, ackCount = 0;
-HallInput hallInputs[6];
+IRInput irInputs[6];
 
 bool ready = false, gatewayBound = false, haveCommand = false;
 bool enabled = NodeConfig::POWER_RELAY_PIN < 0; // Monitoring is active without a relay.
 bool telemetryDirty = false, telemetryRequested = false, telemetryOutstanding = false;
-uint8_t nodeId = NodeConfig::MANUAL_NODE_ID, configBits = MANUAL_CONFIG, hallMask = 0;
+uint8_t nodeId = NodeConfig::MANUAL_NODE_ID, configBits = MANUAL_CONFIG, irMask = 0;
 uint8_t gatewayMac[6] = {}, telemetryAttempts = 0;
 uint32_t bootId = 0, gatewayBootId = 0, nextSequence = 0;
 uint32_t lastTelemetryAt = 0, nextPeriodicAt = 0, retryAt = 0, nextRadioAt = 0;
@@ -251,20 +251,20 @@ void processReceived() {
   }
 }
 
-void pollHallInputs(uint32_t now) {
+void pollIRInputs(uint32_t now) {
   static uint32_t lastScan = 0;
   if (uint32_t(now - lastScan) < NodeConfig::IR_SAMPLE_MS) return;
   lastScan = now;
   for (uint8_t i = 0; i < 6; ++i) {
-    HallInput &input = hallInputs[i];
+    IRInput &input = irInputs[i];
     const bool active = NodeConfig::readIR(i);
     if (active != input.candidate) {
       input.candidate = active;
       input.changedAt = now;
     } else if (active != input.stable && now - input.changedAt >= NodeConfig::IR_DEBOUNCE_MS) {
       input.stable = active;
-      if (active) hallMask |= (1U << i);
-      else hallMask &= ~(1U << i);
+      if (active) irMask |= (1U << i);
+      else irMask &= ~(1U << i);
       telemetryDirty = true;
     }
   }
@@ -274,7 +274,7 @@ void beginTelemetry(uint32_t now) {
   currentTelemetry = {};
   currentTelemetry.header = header(TELEMETRY);
   currentTelemetry.nodeId = nodeId;
-  currentTelemetry.hallMask = hallMask;
+  currentTelemetry.irMask = irMask;
   currentTelemetry.configBits = configBits;
   currentTelemetry.flags = (enabled ? ENABLED : 0) |
                            (NodeConfig::POWER_RELAY_PIN >= 0 ? POWER_CONTROL_AVAILABLE : 0);
@@ -341,7 +341,7 @@ bool validatePinConfiguration() {
     return false;
   for (uint8_t i = 0; i < 7; ++i) {
     if (!GPIO_IS_VALID_GPIO(reserved[i])) return false;
-    if (NodeConfig::POWER_RELAY_PIN == reserved[i]) return false;
+    if (NodeConfig::POWER_RELAY_PIN == int(reserved[i])) return false;
     for (uint8_t j = i + 1; j < 7; ++j) if (reserved[i] == reserved[j]) return false;
   }
   return validNodeId(NodeConfig::MANUAL_NODE_ID) &&
@@ -420,7 +420,7 @@ void loop() {
   const uint32_t now = millis();
   elapsedUptimeMs += static_cast<uint32_t>(now - lastUptimeTick);
   lastUptimeTick = now;
-  pollHallInputs(now);
+  pollIRInputs(now);
   processReceived();
   serviceRadio(now);
   delay(1);

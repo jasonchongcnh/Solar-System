@@ -34,7 +34,13 @@ esp_err_t mockEspInitResult=ESP_OK, mockSendResult=ESP_OK;
 std::vector<MockSent> mockSent;
 uint32_t millis() { return mockMillis; }
 void delay(uint32_t ms) { mockMillis += ms; }
-int digitalRead(int pin) { return mockPinLevels[pin]; }
+static unsigned mockIR = 0;
+inline void delayMicroseconds(unsigned) {}
+int digitalRead(int pin) { if (pin == D1) {
+    unsigned side = mockPinLevels[D2] | (mockPinLevels[D3]<<1) | (mockPinLevels[D4]<<2);
+    return mockIR & (1U << side) ? LOW : HIGH;
+  }
+  return mockPinLevels[pin]; }
 void digitalWrite(int pin, int level) { mockPinLevels[pin]=level; ++mockPinWrites[pin]; }
 void pinMode(int pin, int mode) { mockPinModes[pin]=mode; }
 uint32_t esp_random() { return ++mockRandom; }

@@ -37,7 +37,7 @@ try {
       const neighbors = Array(6).fill(null);
       neighbors[side] = claim(peer, peerSide);
       return { type: 'telemetry', id, boot_id: boot(id), mac: mac(id), seq: ++sequence,
-        hall_mask: 1 << side, neighbor_detection: 'ready', edge_neighbors: neighbors,
+        ir_mask: 1 << side, neighbor_detection: 'ready', edge_neighbors: neighbors,
         enabled: true, status: 'online', power_control_available: false, q: id === 1 ? 0 : 1, r: 0 };
     };
     const publish = packet => parseHardwarePacket(JSON.stringify(packet));
@@ -55,7 +55,7 @@ try {
     checks.mutual = state() === 'confirmed' && edges.length === 1
       && edges[0].fromSide === 2 && edges[0].toSide === 5;
     checks.detailRefresh = document.querySelector('[data-neighbor-side="2"]').dataset.neighborState === 'confirmed'
-      && document.querySelector('[data-neighbor-side="2"]').textContent.includes('HEX-04 D5')
+      && document.querySelector('[data-neighbor-side="2"]').textContent.includes('HEX-04 Y5')
       && document.getElementById('modalFooter') === footer && document.activeElement === button;
 
     const noReply = node(4, 5, 1, 2); noReply.edge_neighbors[5] = null; publish(noReply);
@@ -74,8 +74,8 @@ try {
     checks.peerReboot = state() === 'conflict' && edges.length === 0;
     boots[4] = reboot.boot_id;
     pair();
-    const noHall = node(4, 5, 1, 2); noHall.hall_mask = 0; noHall.edge_neighbors[5] = null; publish(noHall);
-    checks.hallConflict = state() === 'conflict' && edges.length === 0;
+    const noIR = node(4, 5, 1, 2); noIR.ir_mask = 0; noIR.edge_neighbors[5] = null; publish(noIR);
+    checks.irConflict = state() === 'conflict' && edges.length === 0;
     pair();
     const beforeMissingBoot = deviceTelemetry.get(1);
     const noLocalBoot = node(1, 2, 4, 5); delete noLocalBoot.boot_id; publish(noLocalBoot);
@@ -110,9 +110,9 @@ try {
       packet => { packet.edge_neighbors[2].mac = 'FF:FF:FF:FF:FF:FF'; },
       packet => { packet.edge_neighbors[2].mac = '01:11:22:33:44:55'; },
       packet => { packet.edge_neighbors[2].mac = mac(1); },
-      packet => { packet.hall_mask |= 1; packet.edge_neighbors[0] = claim(4, 0); },
-      packet => { packet.hall_mask |= 1; packet.edge_neighbors[0] = { ...claim(3, 0), mac: mac(4) }; },
-      packet => { packet.hall_mask = 0; },
+      packet => { packet.ir_mask |= 1; packet.edge_neighbors[0] = claim(4, 0); },
+      packet => { packet.ir_mask |= 1; packet.edge_neighbors[0] = { ...claim(3, 0), mac: mac(4) }; },
+      packet => { packet.ir_mask = 0; },
       packet => { packet.neighbor_detection = 'disabled'; }
     ];
     checks.malformed = malformed.map(mutate => {
@@ -149,7 +149,7 @@ try {
     checks.stalePeer = state() === 'stale' && edges.length === 0;
     pair();
     const legacy = node(1, 2, 4, 5); delete legacy.neighbor_detection; delete legacy.edge_neighbors; publish(legacy);
-    checks.hallOnlyNoIdentity = state() === 'unavailable' && edges.length === 0;
+    checks.irOnlyNoIdentity = state() === 'unavailable' && edges.length === 0;
 
     pair();
     openModal('Other modal', '<input id="neighborUnrelatedInput" value="retained">');
@@ -187,7 +187,7 @@ try {
   });
   assert.equal(translated, true, 'Neighbor details must translate reversibly');
   assert.deepEqual(errors, []);
-  console.log('Neighbor topology smoke passed: reciprocal identities, Hall states, boot/MAC matching, 27 malformed payload cases, missing hardware/data, offline/disconnect, live detail refresh and timed expiry.');
+  console.log('Neighbor topology smoke passed: reciprocal identities, IR states, boot/MAC matching, 27 malformed payload cases, missing hardware/data, offline/disconnect, live detail refresh and timed expiry.');
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));

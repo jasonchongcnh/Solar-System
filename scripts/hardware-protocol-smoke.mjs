@@ -38,8 +38,8 @@ try {
   await page.waitForTimeout(250);
   const result = await page.evaluate(async () => {
     const packet = {
-      type: 'telemetry', id: 2, q: 1, r: 0, hall_mask: 37,
-      halls: [true, false, true, false, false, true], config_bits: 1,
+      type: 'telemetry', id: 2, q: 1, r: 0, ir_mask: 37,
+      ir_channels: [true, false, true, false, false, true], config_bits: 1,
       enabled: true, power_control_available: false,
       voltage: null, current: null, power: null, temp: null, rssi: -54,
       mac: 'AA:BB:CC:DD:EE:02', uptime: 7, seq: 4, boot_id: 100
@@ -49,7 +49,7 @@ try {
     const irValues = (root = '#irReadings') => [...document.querySelectorAll(root + ' [data-ir-value]')].map(cell => cell.dataset.irValue).join('');
     const initial = {
       panel: irValues(), ir: irValues('#deviceNeighborDetails'),
-      ids: [...deviceIds], halls: [...deviceTelemetry.get(2).halls],
+      ids: [...deviceIds], irChannels: [...deviceTelemetry.get(2).irChannels],
       voltage: formatMeasurement(deviceTelemetry.get(2), 'voltage', 2),
       power: document.querySelector('#metricCurrentOutput').textContent,
       table: document.querySelector('#deviceTableBody').textContent,
@@ -86,7 +86,7 @@ try {
     const lastReport = deviceTelemetry.get(2).lastReport;
     parseHardwarePacket(JSON.stringify({ type: 'heartbeat', uptime: 8, last_rx_ago_ms: null }));
     const heartbeatPreservesReport = deviceTelemetry.get(2).lastReport === lastReport;
-    parseHardwarePacket(JSON.stringify({ ...packet, id: 8, config_bits: 7, seq: 1, hall_mode: "digital", hall_valid_mask: 63, hall_analog: null, hall_baseline_mv: null }));
+    parseHardwarePacket(JSON.stringify({ ...packet, id: 8, config_bits: 7, seq: 1 }));
     const discovered = [...deviceIds];
     initial.multi = irValues();
     setHardwareConnected(false);
@@ -100,7 +100,7 @@ try {
     return { initial, blockedUnsent, measured, freshness, noLiveRoute, cleared, manualConfig, afterInvalid, errorsLogged, heartbeatPreservesReport, discovered, retained, sources };
   });
   assert.deepEqual(result.initial.ids, [2], 'Simulation nodes must be removed on live telemetry');
-  assert.deepEqual(result.initial.halls, [true, false, true, false, false, true]);
+  assert.deepEqual(result.initial.irChannels, [true, false, true, false, false, true]);
   assert.equal(result.initial.voltage, '--');
   assert.equal(result.initial.power, '--');
   assert.match(result.initial.table, /-- V/);
@@ -171,12 +171,12 @@ try {
     serialWriter = port.writable.getWriter();
     serialKeepReading = true;
     serialReadTask = readSerialLoop(port);
-    const frame = JSON.stringify({ type: 'telemetry', id: 3, hall_mask: 2, config_bits: null, enabled: true, power_control_available: false });
+    const frame = JSON.stringify({ type: 'telemetry', id: 3, ir_mask: 2, config_bits: null, enabled: true, power_control_available: false });
     const encode = value => new TextEncoder().encode(value);
     controller.enqueue(encode('x'.repeat(5000) + frame + '\n' + frame.slice(0, 23)));
     controller.enqueue(encode(frame.slice(23) + '\r\n'));
     await wait();
-    const framed = deviceTelemetry.get(3)?.hallMask === 2;
+    const framed = deviceTelemetry.get(3)?.irMask === 2;
     const oversized = terminalLogs.some(log => log.msg.includes('Oversized serial line'));
     const sent = await sendHardwareCommand({ cmd: 'ping' });
     await disconnectSerial();
@@ -204,7 +204,7 @@ try {
   assert.equal(transports.disconnectedSend, false);
   assert.deepEqual(transports.writes, ['{"cmd":"ping"}\n']);
   assert.deepEqual(errors, []);
-  console.log('Hardware protocol smoke passed: Hall mapping, missing values, discovery, command errors, firmware sources, serial framing/cleanup and WebSocket ownership.');
+  console.log('Hardware protocol smoke passed: IR mapping, missing values, discovery, command errors, firmware sources, serial framing/cleanup and WebSocket ownership.');
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));

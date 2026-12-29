@@ -14,11 +14,11 @@
 #endif
 WiFiClient network;
 MqttClient mqtt(network);
-struct HallInput { bool stable, candidate; uint32_t changed; };
-HallInput halls[6];
+struct IRInput { bool stable, candidate; uint32_t changed; };
+IRInput irChannels[6];
 unsigned nodeId = NodeConfig::MANUAL_NODE_ID, configBits = 255;
-uint8_t hallMask = 0;
-bool hallRawActive[6] = {};
+uint8_t irMask = 0;
+bool irRawActive[6] = {};
 uint32_t bootId, sequence = 0, lastPublish = 0, lastRetry = 0;
 uint32_t lastGateway = 0, lastCommand = 0;
 bool enabled = NodeConfig::POWER_RELAY_PIN < 0, ready = false, attempted = false, dirty = true;
@@ -69,19 +69,19 @@ bool configureId() {
   }
   return false;
 }
-void readHalls() {
+void readIRChannels() {
   const uint32_t now = millis();
   static uint32_t lastScan = 0;
   if (uint32_t(now - lastScan) < NodeConfig::IR_SAMPLE_MS) return;
   lastScan = now;
   for (unsigned i = 0; i < 6; ++i) {
-    HallInput &input = halls[i];
+    IRInput &input = irChannels[i];
     const bool active = NodeConfig::readIR(i);
-    hallRawActive[i] = active;
+    irRawActive[i] = active;
     if (active != input.candidate) { input.candidate = active; input.changed = now; }
     if (input.stable != input.candidate && now - input.changed >= NodeConfig::IR_DEBOUNCE_MS) {
       input.stable = input.candidate;
-      if (input.stable) hallMask |= 1U << i; else hallMask &= ~(1U << i);
+      if (input.stable) irMask |= 1U << i; else irMask &= ~(1U << i);
       dirty = true;
     }
   }
@@ -135,8 +135,8 @@ void serviceEdgeIdentities() {
   for (unsigned side = 0; side < 6; ++side) {
     const uint8_t bit = uint8_t(1U << side), address = NodeConfig::EDGE_UART_ADDRESSES[side / 2], channel = side % 2;
     EdgeIdentity::Port &port = edgePorts[side];
-    const bool rawActive = hallRawActive[side];
-    const bool active = rawActive && (hallMask & bit);
+    const bool rawActive = irRawActive[side];
+    const bool active = rawActive && (irMask & bit);
     if (active != bool(edgeContactMask & bit)) {
       port.reset(esp_random()); dirty = true;
       if (!edgeUarts.flush(address, channel)) { edgeHardwareFailure(now); return; }
@@ -174,13 +174,9 @@ void serviceEdgeIdentities() {
   }
 }
 bool telemetry() {
-  readHalls();
+  readIRChannels();
   JsonDocument doc; doc["type"] = "telemetry"; doc["id"] = nodeId;
-  doc["boot_id"] = bootId; doc["seq"] = ++sequence; doc["hall_mask"] = hallMask;
-  doc["hall_mode"] = "digital";
-  doc["hall_valid_mask"] = 63;
-  doc["hall_analog"] = nullptr;
-  doc["hall_baseline_mv"] = nullptr;
+  doc["boot_id"] = bootId; doc["seq"] = ++sequence; doc["ir_mask"] = irMask;
   doc["neighbor_detection"] = !NodeConfig::EDGE_IDENTITY_ENABLED ? "disabled" : edgeHardwareReady ? "ready" : "hardware_error";
   JsonArray neighbors = doc["edge_neighbors"].to<JsonArray>();
   const uint32_t now = millis();
@@ -250,8 +246,8 @@ void setup() {
   }
   if (!configureId()) { Serial.println("Unstable hardware ID; MQTT disabled."); return; }
   NodeConfig::beginIR();
-  for (auto &input : halls) input = {false, false, millis()};
-  readHalls();
+  for (auto &input : irChannels) input = {false, false, millis()};
+  readIRChannels();
   do { bootId = esp_random(); } while (!bootId);
   WiFi.persistent(false); WiFi.setAutoReconnect(false); WiFi.mode(WIFI_STA);
   WiFi.disconnect(false, false);
@@ -268,7 +264,7 @@ void setup() {
 }
 void loop() {
   if (!ready) { delay(1); return; }
-  readHalls(); serviceEdgeIdentities(); const uint32_t now = millis();
+  readIRChannels(); serviceEdgeIdentities(); const uint32_t now = millis();
   if ((!attempted || now - lastRetry >= MC::RETRY_MS) && !mqtt.connected()) {
     attempted = true; lastRetry = now;
     if (WiFi.status() != WL_CONNECTED) WiFi.begin(APConfig::SSID, APConfig::PASSWORD);
@@ -279,7 +275,7 @@ void loop() {
   }
   if (mqtt.connected()) {
     mqtt.poll();
-    readHalls(); serviceEdgeIdentities();
+    readIRChannels(); serviceEdgeIdentities();
     if ((dirty && now - lastPublish >= NodeConfig::CHANGE_MIN_INTERVAL_MS) || now - lastPublish >= NodeConfig::TELEMETRY_PERIOD_MS) {
       lastPublish = now; if (telemetry()) dirty = false;
     }

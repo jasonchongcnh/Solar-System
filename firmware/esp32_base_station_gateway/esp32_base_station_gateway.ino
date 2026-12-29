@@ -156,14 +156,14 @@ void publishTelemetry(const NodeSlot &node) {
   doc["id"] = packet.nodeId;
   doc["q"] = packet.q;
   doc["r"] = packet.r;
-  // Six Hall switches report magnetic presence; no electrical measurements exist.
+  // Six IR receivers report incident light; no electrical measurements exist.
   doc["voltage"] = nullptr;
   doc["current"] = nullptr;
   doc["power"] = nullptr;
   doc["temp"] = nullptr;
-  doc["hall_mask"] = packet.hallMask;
-  JsonArray halls = doc["halls"].to<JsonArray>();
-  for (uint8_t i = 0; i < 6; ++i) halls.add((packet.hallMask & (1U << i)) != 0);
+  doc["ir_mask"] = packet.irMask;
+  JsonArray irChannels = doc["ir_channels"].to<JsonArray>();
+  for (uint8_t i = 0; i < 6; ++i) irChannels.add((packet.irMask & (1U << i)) != 0);
   if (packet.configBits == MANUAL_CONFIG) doc["config_bits"] = nullptr;
   else doc["config_bits"] = packet.configBits;
   doc["enabled"] = (packet.flags & ENABLED) != 0;
@@ -219,7 +219,7 @@ void processTelemetry(const RxEvent &event) {
   }
   Telemetry packet;
   memcpy(&packet, event.data, sizeof(packet));
-  if (!validNodeId(packet.nodeId) || !packet.bootId || packet.hallMask > 63 ||
+  if (!validNodeId(packet.nodeId) || !packet.bootId || packet.irMask > 63 ||
       (packet.flags & ~(ENABLED | POWER_CONTROL_AVAILABLE)) != 0 ||
       (packet.configBits != MANUAL_CONFIG &&
        (packet.configBits > 7 || packet.nodeId != packet.configBits + 1)) ||
@@ -373,7 +373,7 @@ bool issueControl(NodeSlot &node, uint8_t command, uint8_t param) {
     return false;
   }
   if (command == SET_POWER && !(node.telemetry.flags & POWER_CONTROL_AVAILABLE)) {
-    reportError("unsupported", "This Hall-only node has no configured relay output", id);
+    reportError("unsupported", "This IR-only node has no configured relay output", id);
     return false;
   }
   ++controlSequence;
@@ -417,7 +417,7 @@ void parseCommand(const uint8_t *data, size_t length) {
   const char *command = doc["cmd"];
   if (strcmp(command, "ping") == 0) { publishGateway("pong"); return; }
   if (strcmp(command, "set_path") == 0 || strcmp(command, "raw") == 0) {
-    reportError("unsupported", "The Hall-sensor radio protocol does not implement route or raw commands");
+    reportError("unsupported", "The IR-sensor radio protocol does not implement route or raw commands");
     return;
   }
   uint8_t id = 0, wireCommand = 0, param = 0;

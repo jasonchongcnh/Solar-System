@@ -111,8 +111,8 @@ void telemetryTests() {
   JsonDocument doc = output();
   check(doc["voltage"].isNull() && doc["current"].isNull() && doc["power"].isNull() && doc["temp"].isNull(),
         "unmeasured electrical metrics are null");
-  check(doc["hall_mask"] == 37 && doc["halls"].size() == 6 && doc["halls"][0] == true && doc["halls"][1] == false,
-        "six Hall bits reach console JSON");
+  check(doc["ir_mask"] == 37 && doc["ir_channels"].size() == 6 && doc["ir_channels"][0] == true && doc["ir_channels"][1] == false,
+        "six IR bits reach console JSON");
   check(doc["config_bits"].isNull() && doc["rssi"] == -61, "manual config is null and RSSI comes from RX event");
   check(nodes[0].used && nodes[0].receiptPending, "validated telemetry learns peer and schedules receipt");
   const uint32_t seen = nodes[0].lastSeen;
@@ -149,7 +149,7 @@ void commandTests() {
   reset();
   learn();
   command("{\"cmd\":\"set_power\",\"id\":1,\"enabled\":false}");
-  check(output()["code"] == "unsupported" && !nodes[0].control.active, "Hall-only node rejects power command");
+  check(output()["code"] == "unsupported" && !nodes[0].control.active, "IR-only node rejects power command");
   reset();
   learn(true);
   command("{\"cmd\":\"set_power\",\"id\":1,\"enabled\":false}");

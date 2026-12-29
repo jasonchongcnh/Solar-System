@@ -13,6 +13,10 @@ Both XIAO ESP32-C3 sketches use USB CDC On Boot and a unique MANUAL_NODE_ID per 
 | E, VEE, GND | Ground |
 | Y6, Y7 | Unused |
 
-Each TSAL4400 is continuously powered through 220 Ω. Each TEFT4300 has a 10 kΩ pull-up to 3.3 V. Darkness can saturate the [C3 ADC](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32c3/api-reference/peripherals/adc.html), so both sketches use active-low digital input on D1. Scans wait 100 µs per channel and run every 50 ms. A change must persist across scans. MQTT uses digital hall_mode, valid mask 63 and null analog fields. Legacy hall_mask bits indicate illuminated edges only.
+Each TSAL4400 is continuously powered through 220 Ω. Each TEFT4300 has a 10 kΩ pull-up to 3.3 V. Darkness can saturate the [C3 ADC](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32c3/api-reference/peripherals/adc.html), so both sketches use active-low digital input on D1. Scans wait 100 µs per channel and run every 50 ms. A change must persist across scans. The node transmits `ir_mask` with Y0 in bit 0 through Y5 in bit 5. The gateway also emits `ir_channels` in Y0–Y5 order. For example, mask 5 indicates Y0 and Y2.
+
+## Web console
+
+Update both ends of your radio link together. Reload the web console and connect the gateway via USB or WebSocket. MQTT requires a running broker even with a USB gateway. Find **IR monitor** under **Base Station**. A green 1 means a receiver detects light. Zero means clear. Missing, malformed, disconnected or expired readings show a dash. The display expires after three seconds without a fresh node report. See [guided pairing](GUIDED-NEIGHBORS.md) for identifying neighbors.
 
 After electrical review, check each edge with and without a facing emitter. Confirm reliable logic levels, bit order and adjacent-channel isolation under sun, shade and reflections. Intermediate voltages can give ambiguous digital readings. Continuous IR cannot identify the transmitting node or confirm attachment. Use guided pairing for identity. The optional UART identity hardware is absent from this drawing.

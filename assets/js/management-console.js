@@ -557,50 +557,16 @@
       return bytes.some(Boolean) && !(bytes[0] & 1) ? value.toUpperCase() : null;
     }
 
-    function readHallPayload(data) {
-      const hallMask = Number.isInteger(data.hall_mask) && data.hall_mask >= 0 && data.hall_mask <= 63 ? data.hall_mask : null;
-      const fields = ['hall_mode', 'hall_valid_mask', 'hall_analog', 'hall_baseline_mv'];
-      const supplied = fields.filter(field => Object.prototype.hasOwnProperty.call(data, field)).length;
-      const invalid = { hallMode: 'invalid', hallMask: null, hallValidMask: 0, hallAnalog: null, hallBaselineMv: null, halls: Array(6).fill(null) };
-      if (!supplied) return {
-        hallMode: 'digital', hallMask, hallValidMask: hallMask === null ? 0 : 63,
-        hallAnalog: null, hallBaselineMv: null,
-        halls: hallMask === null ? null : Array.from({ length: 6 }, (_, side) => Boolean(hallMask & (1 << side)))
-      };
-      if (supplied !== fields.length || hallMask === null || !['analog', 'digital'].includes(data.hall_mode)
-        || !Number.isInteger(data.hall_valid_mask) || data.hall_valid_mask < 0 || data.hall_valid_mask > 63
-        || (hallMask & ~data.hall_valid_mask)) return invalid;
-      if (data.hall_mode === 'digital') {
-        if (data.hall_valid_mask !== 63 || data.hall_analog !== null || data.hall_baseline_mv !== null) return invalid;
-        return { hallMode: 'digital', hallMask, hallValidMask: 63, hallAnalog: null, hallBaselineMv: null,
-          halls: Array.from({ length: 6 }, (_, side) => Boolean(hallMask & (1 << side))) };
+    function readIRPayload(data) {
+      const mask = data.ir_mask;
+      if (!Number.isInteger(mask) || mask < 0 || mask > 63) {
+        return { irMask: null, irValidMask: 0, irChannels: null };
       }
-      if (!Array.isArray(data.hall_analog) || data.hall_analog.length !== 6
-        || !Array.isArray(data.hall_baseline_mv) || data.hall_baseline_mv.length !== 6) return invalid;
-      const analog = [], baselines = [];
-      const inRange = (value, maximum) => Number.isInteger(value) && value >= 0 && value <= maximum;
-      for (let side = 0; side < 6; side++) {
-        const reading = data.hall_analog[side], baseline = data.hall_baseline_mv[side];
-        if (!reading || typeof reading !== 'object' || Array.isArray(reading)
-          || !['ok', 'voltage_unavailable', 'no_adc', 'adc2_unsupported', 'read_error'].includes(reading.status)
-          || (baseline !== null && !inRange(baseline, 3300))) return invalid;
-        if (reading.status === 'ok') {
-          if (!inRange(reading.raw, 4095) || !inRange(reading.mv, 3300)) return invalid;
-        } else if (reading.status === 'voltage_unavailable') {
-          if (!inRange(reading.raw, 4095) || reading.mv !== null) return invalid;
-        } else if (reading.raw !== null || reading.mv !== null) return invalid;
-        if ((data.hall_valid_mask & (1 << side)) && (reading.status !== 'ok' || baseline === null
-          || reading.raw === 0 || reading.raw === 4095)) return invalid;
-        analog.push({ raw: reading.raw, mv: reading.mv, status: reading.status });
-        baselines.push(baseline);
-      }
-      return {
-        hallMode: 'analog', hallMask, hallValidMask: data.hall_valid_mask, hallAnalog: analog, hallBaselineMv: baselines,
-        halls: Array.from({ length: 6 }, (_, side) => data.hall_valid_mask & (1 << side) ? Boolean(hallMask & (1 << side)) : null)
-      };
+      return { irMask: mask, irValidMask: 63,
+        irChannels: Array.from({ length: 6 }, (_, side) => Boolean(mask & (1 << side))) };
     }
 
-    function readNeighborPayload(data, hallValidMask = 63) {
+    function readNeighborPayload(data, irValidMask = 63) {
       const missing = data.neighbor_detection === undefined && data.edge_neighbors === undefined;
       const unavailable = { neighborDetection: missing ? 'unavailable' : 'invalid', edgeNeighbors: null };
       if (!['disabled', 'ready', 'hardware_error'].includes(data.neighbor_detection)
@@ -610,8 +576,8 @@
       const neighbors = [];
       for (const entry of data.edge_neighbors) {
         if (entry === null) { neighbors.push(null); continue; }
-        if (data.neighbor_detection !== 'ready' || !Number.isInteger(data.hall_mask)
-          || !(data.hall_mask & (1 << neighbors.length)) || !(hallValidMask & (1 << neighbors.length))
+        if (data.neighbor_detection !== 'ready' || !Number.isInteger(data.ir_mask)
+          || !(data.ir_mask & (1 << neighbors.length)) || !(irValidMask & (1 << neighbors.length))
           || !entry || typeof entry !== 'object' || Array.isArray(entry)
           || !Number.isInteger(entry.id) || entry.id < 1 || entry.id > 8 || entry.id === data.id
           || !Number.isInteger(entry.side) || entry.side < 0 || entry.side > 5
@@ -641,12 +607,11 @@
       if (!record || record.source !== TELEMETRY_SOURCE_LIVE) return state('unavailable', 'No live identity data');
       if (!isHardwareConnected) return state('disconnected', 'Gateway disconnected');
       if (record.status === 'offline') return state('offline', 'Node offline');
-      if (record.hallMode === 'digital' && record.halls && (!record.hallSampleCurrent || !record.lastReport ||
+      if (record.irChannels && (!record.irSampleCurrent || !record.lastReport ||
           now - record.lastReport >= NEIGHBOR_IDENTITY_TIMEOUT_MS)) return state('stale', 'Node telemetry stale');
       if (isRecordStale(record)) return state('stale', 'Node telemetry stale');
-      if (!record.halls) return state('unavailable', 'Hall data unavailable');
-      if (record.halls[side] === null) return state('unavailable', 'Hall presence unknown; check analog setup');
-      if (!record.halls[side]) return state('clear', 'clear');
+      if (!record.irChannels) return state('unavailable', 'IR data unavailable');
+      if (!record.irChannels[side]) return state('clear', 'clear');
       if (record.neighborDetection === 'disabled') return state('disabled', 'Detected; use guided pairing');
       if (record.neighborDetection === 'hardware_error') return state('hardware_error', 'Detected; identity hardware error');
       if (record.neighborDetection === 'invalid') return state('invalid', 'Invalid neighbor data');
@@ -662,9 +627,8 @@
       if (!currentNodeIdentity(peer) || neighbor.bootId !== peer.bootId || neighbor.mac !== normalizedNeighborMac(peer.mac)) {
         return state('conflict', 'Identity conflict', neighbor);
       }
-      if (peer.neighborDetection !== 'ready' || !peer.halls) return state('waiting_peer', 'Waiting for peer confirmation', neighbor);
-      if (peer.halls[neighbor.side] === null) return state('unavailable', 'Hall presence unknown; check analog setup', neighbor);
-      if (!peer.halls[neighbor.side]) return state('conflict', 'Hall state conflict', neighbor);
+      if (peer.neighborDetection !== 'ready' || !peer.irChannels) return state('waiting_peer', 'Waiting for peer confirmation', neighbor);
+      if (!peer.irChannels[neighbor.side]) return state('conflict', 'IR state conflict', neighbor);
       const reciprocal = peer.edgeNeighbors?.[neighbor.side];
       if (!reciprocal) return state('waiting_peer', 'Waiting for peer confirmation', neighbor);
       if (neighborIdentityExpired(peer, reciprocal, now)) return state('stale', 'Neighbor identity stale', neighbor);
@@ -683,46 +647,16 @@
         && (peerAutomatic.neighbor.id !== id || peerAutomatic.neighbor.side !== side);
       const kind = conflictsWithAutomatic ? 'pairing_required' : paired.kind;
       return { ...paired, kind, label: kind === 'paired'
-        ? paired.method === 'adc' ? 'Neighbor inferred from ADC changes' : 'Paired by operator; Hall active'
+        ? 'Paired by operator; IR active'
         : guidedPairingStorageFailed ? 'Pairing inactive; confirm again' : 'Saved pairing; confirm again' };
-    }
-
-    function renderHallAnalogDetails(record) {
-      if (record.source !== TELEMETRY_SOURCE_LIVE) return '';
-      if (record.hallMode === 'invalid') return '<p data-hall-analog-error>Invalid analog Hall data; readings unavailable.</p>';
-      if (record.hallMode !== 'analog' || !record.hallAnalog) return '';
-      const current = isHardwareConnected && record.status !== 'offline' && record.hallSampleCurrent === true && record.pairingEligible !== false
-        && record.lastReport && Date.now() - record.lastReport < NEIGHBOR_IDENTITY_TIMEOUT_MS;
-      const statusLabels = {
-        ok: 'Measured', voltage_unavailable: 'Voltage calibration unavailable',
-        no_adc: 'No ADC on this pin', adc2_unsupported: 'ADC2 unsupported on ESP32-C3', read_error: 'ADC read error'
-      };
-      const rows = record.hallAnalog.map((reading, side) => {
-        const baseline = record.hallBaselineMv[side];
-        const raw = reading.raw === null ? '--' : String(reading.raw);
-        const voltage = reading.mv === null ? '--' : `${reading.mv} mV (${(reading.mv / 1000).toFixed(3)} V)`;
-        const saturated = reading.raw === 0 || reading.raw === 4095;
-        const presence = record.halls[side] === null ? 'UNKNOWN' : record.halls[side] ? 'DETECTED' : 'clear';
-        return `<tr data-hall-analog-side="${side}"><th scope="row">D${side}</th>
-          <td data-hall-raw>${raw}</td><td data-hall-voltage>${voltage}</td>
-          <td><span>${statusLabels[reading.status]}</span>${saturated ? '<br><span>ADC saturated; voltage may be clipped</span>' : ''}<br>
-          <small><span>Baseline:</span> ${baseline === null ? '<span>Not configured</span>' : `${baseline} mV`} · <span>Presence:</span> <span>${presence}</span></small></td></tr>`;
-      }).join('');
-      return `<div style="margin:12px 0" data-hall-analog>
-        <b style="color:var(--accent-on)">Analog Hall readings</b><br>
-        <small data-hall-sample-state>${record.pairingEligible === false ? 'Demo ADC samples; not a sensor reading' : current ? 'Live ADC samples' : 'Last ADC readings; not current'}</small>
-        <div style="overflow-x:auto"><table style="width:100%;font-size:11px;text-align:left;border-spacing:8px 5px">
-          <thead><tr><th>Pin</th><th>Raw ADC</th><th>Voltage</th><th>Measurement status</th></tr></thead><tbody>${rows}</tbody></table></div>
-        <small>Raw ADC counts and calibrated voltage are not calibrated magnetic-field strength. Live raw ADC changes can be used for neighbor pairing.</small>
-      </div>`;
     }
 
     function irRow(id, record) {
       const state = !isHardwareConnected || record.status === 'offline' ? 'Offline'
-        : !record.hallSampleCurrent || record.hallMode !== 'digital' ? 'No digital data'
+        : !record.irSampleCurrent ? 'No digital data'
         : !record.lastReport || Date.now() - record.lastReport >= NEIGHBOR_IDENTITY_TIMEOUT_MS ? 'Stale' : 'Live';
       const cells = Array.from({ length: 6 }, (_, side) => {
-        const value = state === 'Live' ? Number(record.halls[side]) : '—';
+        const value = state === 'Live' ? Number(record.irChannels[side]) : '—';
         return `<span data-ir-side="${side}" data-ir-value="${value}">Y${side}<b>${value}</b></span>`;
       }).join('');
       return `<div class="ir-node" data-ir-node="${id}"><div><strong>HEX-${String(id).padStart(2, '0')}</strong><span>${state}</span></div>
@@ -744,8 +678,8 @@
     function renderNeighborDetails(id) {
       const record = deviceTelemetry.get(id);
       if (!record) return '';
-      const ir = record.hallMode === 'digital' && record.source === TELEMETRY_SOURCE_LIVE && record.pairingEligible !== false;
-      const edge = ir ? 'Y' : 'D';
+      const ir = record.source === TELEMETRY_SOURCE_LIVE && record.pairingEligible !== false;
+      const edge = 'Y';
       const readiness = {
         disabled: 'Guided pairing available',
         ready: 'Ready', hardware_error: 'Identity hardware error', invalid: 'Invalid neighbor data',
@@ -756,12 +690,11 @@
         const destination = state.neighbor ? ` → HEX-${String(state.neighbor.id).padStart(2, '0')} ${edge}${state.neighbor.side}` : '';
         return `<div data-neighbor-side="${side}" data-neighbor-state="${state.kind}">${edge}${side}${destination} · <span>${state.label}</span></div>`;
       }).join('');
-      const summary = ir ? irRow(id, record) : `<b style="color:var(--accent-on)">Hall D0–D5：</b>${record.halls ? record.halls.map((active, side) => `D${side}: ${active === null ? 'UNKNOWN' : active ? 'DETECTED' : 'clear'}`).join(' · ') : '--'}<br>
-        ${renderHallAnalogDetails(record)}`;
+      const summary = ir ? irRow(id, record) : '<span>No digital data</span>';
       return `${summary}
         <b style="color:var(--accent-on)">Neighbor detection:</b> <span>${readiness}</span>
         <div style="margin:6px 0" aria-live="polite">${rows}</div>
-        <small>${ir ? 'IR alone cannot identify the neighboring node.' : 'Analog neighbors are inferred from simultaneous ADC changes. Connect one pair at a time and check module labels. Display positions are configured coordinates.'}</small>`;
+        <small>IR alone cannot identify the neighboring node.</small>`;
     }
 
     function refreshNeighborDetails() {
@@ -785,14 +718,14 @@
     }
 
     function getGuidedPairingEngine() {
-      if (guidedPairingEngine || !window.HallNeighborPairing) return guidedPairingEngine;
+      if (guidedPairingEngine || !window.IRNeighborPairing) return guidedPairingEngine;
       let savedLinks = [];
       try {
         const raw = localStorage.getItem(GUIDED_PAIRING_STORAGE_KEY);
         const saved = raw && raw.length <= 16384 ? JSON.parse(raw) : null;
         if (saved?.version === 1 && Array.isArray(saved.links) && saved.links.length <= 24) savedLinks = saved.links;
       } catch (_) { guidedPairingStorageFailed = true; }
-      guidedPairingEngine = HallNeighborPairing.create({ savedLinks, autoAnalog: true, freshMs: 10000, settleMs: 1500, sessionMs: 60000 });
+      guidedPairingEngine = IRNeighborPairing.create({ savedLinks, freshMs: NEIGHBOR_IDENTITY_TIMEOUT_MS, settleMs: 1500, sessionMs: 60000 });
       return guidedPairingEngine;
     }
 
@@ -809,11 +742,6 @@
       const engine = getGuidedPairingEngine();
       if (!engine) return;
       engine.update(guidedPairingRecords(), guidedPairingConnected(), Date.now());
-      const events = engine.drainEvents?.() || [];
-      if (events.some(event => event.type === 'paired')) {
-        saveGuidedPairings();
-        showToast('Neighbor pairing created from simultaneous ADC changes.');
-      }
     }
 
     function saveGuidedPairings() {
@@ -830,10 +758,6 @@
     function guidedPairingReason(reason) {
       return {
         waiting_for_two_edges: 'Attach exactly one pair of module edges.',
-        waiting_for_adc_changes: 'Keep the edges separated for live readings, then attach one pair. ADC pairing is automatic.',
-        adc_collecting: 'ADC changes detected. Keep the two edges attached while the detection window finishes.',
-        adc_no_match: 'No matching ADC change arrived on a second module. Detach the edges and try again.',
-        adc_paired: 'Neighbor pairing created from simultaneous ADC changes.',
         settling: 'Two edges detected; keep them attached while readings settle.',
         awaiting_confirmation: 'Check both physical module labels, then confirm this pairing.',
         gateway_disconnected: 'Connect a real USB or WebSocket gateway before pairing.',
@@ -841,8 +765,8 @@
         telemetry_stale: 'Module telemetry is stale. Wait for fresh reports and try again.',
         module_identity_changed: 'A module identity changed. Check the physical labels again.',
         node_restarted: 'A module restarted. Check the physical labels again.',
-        hall_cleared: 'An edge detached. Check the labels and reconfirm before using this pairing.',
-        hall_unavailable: 'Hall presence is unavailable or changed. Check the analog baseline and restart pairing.',
+        ir_cleared: 'An edge detached. Check the labels and reconfirm before using this pairing.',
+        ir_unavailable: 'Check the IR readings and restart pairing.',
         unexpected_node: 'The set of modules changed. Restart pairing with all modules online.',
         too_many_edges: 'More than two edges changed. Detach the target pair and restart.',
         same_module_edges: 'Both changed edges belong to one module. Detach them and restart.',
@@ -854,23 +778,21 @@
         link_not_found: 'This pairing is no longer available.',
         not_ready: 'Wait for two stable edge detections before confirming.',
         pairing_in_progress: 'Finish or cancel the current pairing first.',
-        need_two_live_modules: 'At least two modules need fresh live Hall reports.',
+        need_two_live_modules: 'At least two modules need fresh live IR reports.',
         session_cancelled: 'Pairing cancelled.',
         disconnected: 'Connect a real USB or WebSocket gateway before pairing.'
       }[reason] || 'Detach the target pair, start pairing, then attach only those two edges.';
     }
 
     function pairingEndpointLabel(endpoint) {
-      return `HEX-${String(endpoint.id).padStart(2, '0')} D${endpoint.side}`;
+      return `HEX-${String(endpoint.id).padStart(2, '0')} Y${endpoint.side}`;
     }
 
     function openNeighborPairingModal() {
       if (!checkPermission('control', 'Pair neighbors')) return;
       if (!getGuidedPairingEngine()) { showToast('Guided pairing is unavailable. Reload the console.'); return; }
       openModal('Pair neighbors', `<div id="guidedPairingDialog" style="font-size:13px;line-height:1.7">
-        <p>Analog modules pair automatically when exactly two edges on different modules show sustained raw ADC changes within 1.5 seconds.</p>
-        <ol style="padding-left:20px"><li>Connect the gateway and keep the target edges separated while live readings arrive.</li><li>Attach one pair of edges. Keep all other connections unchanged.</li><li>The neighbor link appears automatically after the detection window. Digital Hall switches still use Start pairing and Confirm pairing.</li></ol>
-        <p style="font-size:12px">ADC detection threshold: 120 counts. D0–D2 support analog readings on XIAO ESP32-C3. To capture new separated readings, detach the target edges and select Start pairing.</p>
+        <p>Separate the two edges and select Start pairing. Align one pair of edges, check both node IDs and Y channels, then select Confirm pairing.</p>
         <div style="padding:12px;border:1px solid var(--border-cyan);border-radius:6px">
           <div id="guidedPairingStatus" role="status" aria-live="polite"></div>
           <strong id="guidedPairingCandidate" style="display:block;margin:8px 0"></strong>
@@ -883,7 +805,6 @@
         <h3 style="font-size:14px;margin:18px 0 8px">Neighbor pairings</h3>
         <div id="guidedPairingLinks"></div>
         <p id="guidedPairingStorage" style="font-size:12px;color:var(--text-secondary)"></p>
-        <small>ADC pairing infers a connection from correlated measurements. Moving an unrelated magnet can also trigger it. Connect one pair at a time and check the module labels. A saved ADC link needs a new separated reading after reloading or reconnecting.</small>
       </div>`, '<button type="button" class="toolbar-btn" onclick="closeModal()">關閉</button>');
       updateGuidedPairing();
       refreshGuidedPairingDialog();
@@ -923,7 +844,7 @@
         }
         setText(row.querySelector('[data-pairing-endpoints]'), `${pairingEndpointLabel(link.a)} ↔ ${pairingEndpointLabel(link.b)}`);
         setText(row.querySelector('[data-pairing-confidence]'), link.active
-          ? link.method === 'adc' ? 'Neighbor inferred from ADC changes' : 'Paired by operator; Hall active'
+          ? 'Paired by operator; IR active'
           : guidedPairingStorageFailed ? 'Pairing inactive; confirm again' : 'Saved pairing; confirm again');
         setText(row.querySelector('[data-pairing-reason]'), link.active ? '' : guidedPairingReason(link.reason));
       });
@@ -935,7 +856,7 @@
       }
       setText(document.getElementById('guidedPairingStorage'), guidedPairingStorageFailed
         ? 'Browser storage is unavailable; changes are only active for this session.'
-        : 'Pairings are saved only in this browser. After reloading, reconnect ADC pairs from separated readings; reconfirm digital pairs.');
+        : 'Pairings are saved only in this browser. Reconfirm saved pairs after reloading.');
     }
 
     function startGuidedPairing() {
@@ -1225,11 +1146,11 @@
       if (connected) startHardwareSession();
       if (!connected) {
         // A new transport session needs fresh identity reports from both endpoints.
-        // Retain Hall readings for reference, but never reuse a pre-disconnect claim.
+        // Retain IR readings for reference, but never reuse a pre-disconnect claim.
         deviceTelemetry.forEach(record => {
           if (record.source === TELEMETRY_SOURCE_LIVE) {
             record.edgeNeighbors = null;
-            record.hallSampleCurrent = false;
+            record.irSampleCurrent = false;
           }
         });
       }
@@ -1647,7 +1568,7 @@
 
         if (data.type === 'telemetry') {
           let hex = hexagons.find(h => h.id === data.id);
-          const hallPayload = readHallPayload(data);
+          const irPayload = readIRPayload(data);
           const telemetry = updateTelemetryRecord(data.id, {
             q: numberOr(data.q, deviceTelemetry.get(data.id)?.q ?? deviceCoordinates(data.id).q),
             r: numberOr(data.r, deviceTelemetry.get(data.id)?.r ?? deviceCoordinates(data.id).r),
@@ -1665,15 +1586,15 @@
             sequence: data.seq,
             bootId: data.boot_id
           }, options.demo === true ? TELEMETRY_SOURCE_SIM : TELEMETRY_SOURCE_LIVE);
-          // A missing Hall payload must not retain an earlier measurement.
-          Object.assign(telemetry, hallPayload);
-          telemetry.hallSampleCurrent = hallPayload.halls != null && hallPayload.hallMode !== 'invalid' && options.demo !== true;
+          // A missing IR payload must not retain an earlier measurement.
+          Object.assign(telemetry, irPayload);
+          telemetry.irSampleCurrent = irPayload.irChannels != null && options.demo !== true;
           telemetry.configBits = Number.isInteger(data.config_bits) ? data.config_bits : null;
           telemetry.bootId = validNeighborUint(data.boot_id, true) ? data.boot_id : null;
           telemetry.sequence = validNeighborUint(data.seq) ? data.seq : null;
           telemetry.pairingEligible = options.demo !== true;
-          // Missing or malformed identity data clears earlier claims; Hall presence cannot fill them in.
-          Object.assign(telemetry, readNeighborPayload(data, telemetry.hallValidMask));
+          // Missing or malformed identity data clears earlier claims; IR presence cannot fill them in.
+          Object.assign(telemetry, readNeighborPayload(data, telemetry.irValidMask));
           if (!deviceIds.includes(data.id)) {
             deviceIds.push(data.id);
             deviceIds.sort((a, b) => a - b);
@@ -1718,7 +1639,7 @@
             const record = deviceTelemetry.get(data.id);
             if (record?.source === TELEMETRY_SOURCE_LIVE) {
               record.status = 'offline';
-              record.hallSampleCurrent = false;
+              record.irSampleCurrent = false;
               activePeerNodes.delete(data.id);
               buildDeviceTable();
               updateStats();
@@ -1892,6 +1813,7 @@
     // ------------------- ESP32 韌體程式碼檢視與下載 -------------------
     const FIRMWARE_FILES = {
       unoGateway: { path: 'firmware/uno_r4_mqtt_gateway/uno_r4_mqtt_gateway.ino', label: 'UNO R4 MQTT .ino' },
+      irGuide: { path: 'firmware/IR.md', label: 'IR monitor' },
       mqttNode: { path: 'firmware/esp32_mqtt_solar_node/esp32_mqtt_solar_node.ino', label: 'ESP32 MQTT Node .ino' },
       mqttSettings: { path: 'firmware/uno_r4_mqtt_gateway/MqttSettings.h', label: 'MQTT MqttSettings.h' },
       mqttSupport: { path: 'firmware/uno_r4_mqtt_gateway/MqttSupport.h', label: 'MQTT MqttSupport.h' },
@@ -1900,8 +1822,6 @@
       apSecrets: { path: 'firmware/uno_r4_mqtt_gateway/AccessPointSecrets.example.h', label: 'AccessPointSecrets.example.h' },
       unoAccessPoint: { path: 'firmware/uno_r4_mqtt_gateway/UnoAccessPoint.h', label: 'UnoAccessPoint.h' },
       mqttNodeConfig: { path: 'firmware/esp32_mqtt_solar_node/NodeConfig.h', label: 'MQTT NodeConfig.h' },
-      mqttHallAnalog: { path: 'firmware/esp32_mqtt_solar_node/HallAnalog.h', label: 'HallAnalog.h' },
-      analogHallGuide: { path: 'firmware/HALL-ANALOG.md', label: 'Analog Hall readings' },
       mqttEdgeIdentity: { path: 'firmware/esp32_mqtt_solar_node/EdgeIdentity.h', label: 'EdgeIdentity.h' },
       mqttEdgeUart: { path: 'firmware/esp32_mqtt_solar_node/Sc16is752.h', label: 'Sc16is752.h' },
       neighborGuide: { path: 'firmware/NEIGHBOR-DETECTION.md', label: 'Neighbor detection wiring' },

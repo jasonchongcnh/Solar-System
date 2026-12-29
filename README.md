@@ -2,15 +2,15 @@
 
 GitHub Pages dashboard for the smart floating solar power system.
 
-## ESP32 Hall-Sensor Firmware
+## ESP32 IR-Sensor Firmware
 
 The **UNO R4 WiFi access point + local MQTT** architecture has separate [gateway/node firmware and setup instructions](firmware/MQTT.md). The UNO creates `HexagonSolar-UNO-R4`; XIAO ESP32-C3 nodes and a computer running Mosquitto join that AP. Its AP configuration requests nine stations for up to eight XIAOs plus the broker computer, using a compatible official connectivity firmware. The UNO aggregates their MQTT data, and the console connects through UNO USB or the computer's MQTT-to-WebSocket bridge. No external router is required. The ESP-NOW sketches below are the legacy alternative.
 
-The MQTT node defaults to **HAL49ESO analog Hall sensors**. Device details show raw ADC counts and calibrated voltage on the XIAO ESP32-C3's D0–D2 inputs; D3–D5 explicitly report unavailable analog measurement. Magnet presence remains unknown until a supported input has a measured baseline. See [analog readings and calibration](firmware/HALL-ANALOG.md). Digital Hall switches can use `SOLAR_HALL_ANALOG_MODE=0`.
+The [Solar V2 IR monitor](firmware/IR.md) shows channels Y0–Y5 for each live node. Use **Device Management → Pair neighbors** to check and confirm a pair. Update node and gateway firmware together and reload the console. Both gateways send `ir_mask` and `ir_channels`.
 
-The replacement [node and gateway firmware](firmware/README.md) supports six digital Hall inputs on board pins D0–D5, fixed-channel ESP-NOW, acknowledged commands, USB Serial, and an actual WebSocket gateway. D6–D8 hardware-ID mode is optional and disabled until the circuit is confirmed. The guide includes board selection, wiring assumptions, dependencies, and connection instructions; [the review](firmware/REVIEW.md) explains the problems found in the originals.
+See the [ESP-NOW setup](firmware/README.md) for the alternative radio transport.
 
-Live Hall-only packets display unavailable electrical measurements as `--`. Firmware downloads in the console load the real source and headers from `firmware/`. Run `node scripts/hardware-protocol-smoke.mjs` for the browser protocol regression, and `scripts/check-firmware.ps1` for Arduino compilation with already-installed dependencies. Select the actual boards before uploading.
+Live IR-only packets display unavailable electrical measurements as `--`. Firmware downloads in the console load the real source and headers from `firmware/`. Run `node scripts/hardware-protocol-smoke.mjs` for the browser protocol regression, and `scripts/check-firmware.ps1` for Arduino compilation with already-installed dependencies. Select the actual boards before uploading.
 
 ## Files
 

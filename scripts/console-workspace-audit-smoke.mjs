@@ -32,7 +32,7 @@ try {
     window.workspaceAuditPacket = (id, power, enabled = true) => ({
       type: 'telemetry', id, seq: sequences[id] = (sequences[id] || 0) + 1, boot_id: id,
       mac: `02:11:22:33:44:${String(id).padStart(2, '0')}`, status: 'online', enabled,
-      power_control_available: false, hall_mask: 0, q: id - 1, r: 0,
+      power_control_available: false, ir_mask: 0, q: id - 1, r: 0,
       power, voltage: 12, current: power / 12, temp: 25, rssi: -50
     });
     for (const [id, power] of [[1, 100], [2, 10], [3, 5]]) parseHardwarePacket(JSON.stringify(workspaceAuditPacket(id, power)));

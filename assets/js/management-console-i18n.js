@@ -5,6 +5,9 @@
     // A missing third column means the original is already Traditional Chinese.
     // Keep protocol names, units, account IDs and hardware payloads unchanged.
     const CONSOLE_TRANSLATIONS = `
+Check the IR readings and restart pairing.|Check the IR readings and restart pairing.|請檢查紅外線訊號並重新配對。
+Separate the two edges and select Start pairing. Align one pair of edges, check both node IDs and Y channels, then select Confirm pairing.|Separate the two edges and select Start pairing. Align one pair of edges, check both node IDs and Y channels, then select Confirm pairing.|分開兩個側邊並選擇「開始配對」。對準一組側邊，核對兩個節點編號及 Y 通道，再選擇「確認配對」。
+Pairings are saved only in this browser. Reconfirm saved pairs after reloading.|Pairings are saved only in this browser. Reconfirm saved pairs after reloading.|配對只儲存在此瀏覽器中。重新載入後請再次確認配對。
 IR monitor|IR monitor|紅外線監測
 Connect a gateway to see IR readings.|Connect a gateway to see IR readings.|連接網關以查看紅外線訊號。
 Waiting for node telemetry|Waiting for node telemetry|等候節點回傳資料
@@ -614,55 +617,20 @@ Simulation sample|Simulation sample|模擬範例數據
 Simulation|Simulation|模擬模式
 stale|stale|逾時
 資料來源：|Data Source:
-Hall D0–D5：|Hall D0–D5:|霍爾感測 D0–D5：
-Analog Hall readings|Analog Hall readings|類比霍爾讀數
-Raw ADC|Raw ADC|原始 ADC 數值
-Pin|Pin|接腳
-Voltage|Voltage|電壓
-Measurement status|Measurement status|測量狀態
-Measured|Measured|已測量
-Baseline:|Baseline:|基準電壓：
-Presence:|Presence:|磁鐵偵測：
-Not configured|Not configured|尚未設定
-UNKNOWN|UNKNOWN|未知
-Live ADC samples|Live ADC samples|即時 ADC 讀數
-Last ADC readings; not current|Last ADC readings; not current|最後的 ADC 讀數；目前無即時資料
-Demo ADC samples; not a sensor reading|Demo ADC samples; not a sensor reading|示範 ADC 數據；並非感測器讀數
-Voltage calibration unavailable|Voltage calibration unavailable|無可用電壓校準資料
-No ADC on this pin|No ADC on this pin|此接腳不支援 ADC
-ADC2 unsupported on ESP32-C3|ADC2 unsupported on ESP32-C3|ESP32-C3 不支援可靠的 ADC2 讀取
-ADC read error|ADC read error|ADC 讀取錯誤
-ADC saturated; voltage may be clipped|ADC saturated; voltage may be clipped|ADC 已飽和；電壓讀數可能受限
-Hall presence unknown; check analog setup|Hall presence unknown; check analog setup|磁鐵偵測狀態未知；請檢查類比設定
-Invalid analog Hall data; readings unavailable.|Invalid analog Hall data; readings unavailable.|類比霍爾資料無效；無可用讀數。
-Raw ADC counts and calibrated voltage are not calibrated magnetic-field strength. Unknown presence cannot be used for pairing.|Raw ADC counts and calibrated voltage are not calibrated magnetic-field strength. Unknown presence cannot be used for pairing.|原始 ADC 數值與校準電壓不代表已校準的磁場強度。未知的磁鐵偵測狀態不能用於配對。
-Hall presence is unavailable or changed. Check the analog baseline and restart pairing.|Hall presence is unavailable or changed. Check the analog baseline and restart pairing.|磁鐵偵測狀態無法使用或已變更。請檢查類比基準電壓，然後重新配對。
 Neighbor detection:|Neighbor detection:|鄰接模組偵測：
-Neighbor inferred from ADC changes|Neighbor inferred from ADC changes|由 ADC 變化推定的鄰接模組
-Keep the edges separated for live readings, then attach one pair. ADC pairing is automatic.|Keep the edges separated for live readings, then attach one pair. ADC pairing is automatic.|保持邊緣分開並等待即時讀數，然後連接一對。ADC 配對會自動進行。
-ADC changes detected. Keep the two edges attached while the detection window finishes.|ADC changes detected. Keep the two edges attached while the detection window finishes.|已偵測到 ADC 變化。請保持兩條邊連接，等待偵測時限結束。
-No matching ADC change arrived on a second module. Detach the edges and try again.|No matching ADC change arrived on a second module. Detach the edges and try again.|第二個模組未出現對應的 ADC 變化。請分開邊緣後再試。
-Pairings are saved only in this browser. After reloading, reconnect ADC pairs from separated readings; reconfirm digital pairs.|Pairings are saved only in this browser. After reloading, reconnect ADC pairs from separated readings; reconfirm digital pairs.|配對只儲存在此瀏覽器。重新載入後，請先分開再連接 ADC 配對；數位配對則需重新確認。
-Neighbor pairing created from simultaneous ADC changes.|Neighbor pairing created from simultaneous ADC changes.|已根據同步 ADC 變化建立鄰接配對。
-Raw ADC counts and calibrated voltage are not calibrated magnetic-field strength. Live raw ADC changes can be used for neighbor pairing.|Raw ADC counts and calibrated voltage are not calibrated magnetic-field strength. Live raw ADC changes can be used for neighbor pairing.|原始 ADC 數值與校準電壓不代表已校準的磁場強度。即時原始 ADC 變化可用於鄰接配對。
-Analog neighbors are inferred from simultaneous ADC changes. Connect one pair at a time and check module labels. Display positions are configured coordinates.|Analog neighbors are inferred from simultaneous ADC changes. Connect one pair at a time and check module labels. Display positions are configured coordinates.|類比鄰接模組由同步 ADC 變化推定。每次只連接一對，並核對模組標籤。畫面位置使用預先設定的座標。
-Analog modules pair automatically when exactly two edges on different modules show sustained raw ADC changes within 1.5 seconds.|Analog modules pair automatically when exactly two edges on different modules show sustained raw ADC changes within 1.5 seconds.|當不同模組的兩條邊在 1.5 秒內出現持續的原始 ADC 變化時，類比模組會自動配對。
 Connect the gateway and keep the target edges separated while live readings arrive.|Connect the gateway and keep the target edges separated while live readings arrive.|連接網關，保持目標邊緣分開，並等待即時讀數。
 Attach one pair of edges. Keep all other connections unchanged.|Attach one pair of edges. Keep all other connections unchanged.|連接一對邊緣。保持所有其他連接不變。
-The neighbor link appears automatically after the detection window. Digital Hall switches still use Start pairing and Confirm pairing.|The neighbor link appears automatically after the detection window. Digital Hall switches still use Start pairing and Confirm pairing.|偵測時限結束後會自動顯示鄰接連線。數位霍爾開關仍使用「開始配對」及「確認配對」。
-ADC detection threshold: 120 counts. D0–D2 support analog readings on XIAO ESP32-C3. To capture new separated readings, detach the target edges and select Start pairing.|ADC detection threshold: 120 counts. D0–D2 support analog readings on XIAO ESP32-C3. To capture new separated readings, detach the target edges and select Start pairing.|ADC 偵測門檻：120。XIAO ESP32-C3 的 D0–D2 支援類比讀數。若要重新擷取分開時的讀數，請分開目標邊緣，再選取「開始配對」。
 Neighbor pairings|Neighbor pairings|鄰接配對記錄
 No neighbor pairings yet.|No neighbor pairings yet.|尚無鄰接配對記錄。
-ADC pairing infers a connection from correlated measurements. Moving an unrelated magnet can also trigger it. Connect one pair at a time and check the module labels. A saved ADC link needs a new separated reading after reloading or reconnecting.|ADC pairing infers a connection from correlated measurements. Moving an unrelated magnet can also trigger it. Connect one pair at a time and check the module labels. A saved ADC link needs a new separated reading after reloading or reconnecting.|ADC 配對根據相關讀數推定連接，移動其他磁鐵也可能觸發。請每次只連接一對並核對模組標籤。重新載入或連線後，已儲存的 ADC 配對需要新的分開讀數。
 Pair neighbors|Pair neighbors|配對鄰接模組
 Guided pairing available|Guided pairing available|可使用引導配對
 Detected; use guided pairing|Detected; use guided pairing|已偵測；請使用引導配對
-Paired by operator; Hall active|Paired by operator; Hall active|已由操作員配對；霍爾仍偵測到磁鐵
+Paired by operator; IR active|Paired by operator; IR active|已由操作員配對；仍偵測到紅外線訊號
 Saved pairing; confirm again|Saved pairing; confirm again|已儲存的配對；請重新確認
 Pairing inactive; confirm again|Pairing inactive; confirm again|配對已失效；請重新確認
-Guided pairings are checked by the operator and monitored by Hall sensors. Automatic confirmation requires optional edge identity hardware. Display positions are configured coordinates.|Guided pairings are checked by the operator and monitored by Hall sensors. Automatic confirmation requires optional edge identity hardware. Display positions are configured coordinates.|引導配對由操作員核對，並由霍爾感測器持續監測。自動確認需加裝選配的邊緣識別硬體。畫面位置使用預先設定的座標。
+Guided pairings are checked by the operator and monitored by IR sensors. Automatic confirmation requires optional edge identity hardware. Display positions are configured coordinates.|Guided pairings are checked by the operator and monitored by IR sensors. Automatic confirmation requires optional edge identity hardware. Display positions are configured coordinates.|引導配對由操作員核對，並由紅外線感測器持續監測。自動確認需加裝選配的邊緣識別硬體。畫面位置使用預先設定的座標。
 Guided neighbor pairing (no extra hardware)|Guided neighbor pairing (no extra hardware)|引導式鄰接模組配對（無需新增硬體）
-Use the existing Hall sensors to pair modules one connection at a time. Check the physical module labels before confirming; Hall sensors cannot read a module ID.|Use the existing Hall sensors to pair modules one connection at a time. Check the physical module labels before confirming; Hall sensors cannot read a module ID.|使用現有霍爾感測器，逐一配對模組連接。確認前請核對實體模組標籤；霍爾感測器無法讀取模組編號。
+Use the existing IR sensors to pair modules one connection at a time. Check the physical module labels before confirming; IR sensors cannot read a module ID.|Use the existing IR sensors to pair modules one connection at a time. Check the physical module labels before confirming; IR sensors cannot read a module ID.|使用現有紅外線感測器，逐一配對模組連接。確認前請核對實體模組標籤；紅外線感測器無法讀取模組編號。
 Keep all modules online. Detach the two target edges, then select Start pairing.|Keep all modules online. Detach the two target edges, then select Start pairing.|保持所有模組連線。先分開要配對的兩條邊，再選取「開始配對」。
 Attach exactly one pair of edges and keep all other connections unchanged.|Attach exactly one pair of edges and keep all other connections unchanged.|只連接一對邊緣，保持其他連接不變。
 Check the two module labels shown below, then select Confirm pairing.|Check the two module labels shown below, then select Confirm pairing.|核對下方顯示的兩個實體模組標籤，再選取「確認配對」。
@@ -697,7 +665,7 @@ The saved pairing is invalid.|The saved pairing is invalid.|儲存的配對無�
 This pairing is no longer available.|This pairing is no longer available.|此配對已無法使用。
 Wait for two stable edge detections before confirming.|Wait for two stable edge detections before confirming.|請等待兩條邊的偵測結果穩定後再確認。
 Finish or cancel the current pairing first.|Finish or cancel the current pairing first.|請先完成或取消目前的配對。
-At least two modules need fresh live Hall reports.|At least two modules need fresh live Hall reports.|至少需要兩個模組提供最新的即時霍爾資料。
+At least two modules need fresh live IR reports.|At least two modules need fresh live IR reports.|至少需要兩個模組提供最新的即時紅外線資料。
 Pairing cancelled.|Pairing cancelled.|配對已取消。
 Detach the target pair, start pairing, then attach only those two edges.|Detach the target pair, start pairing, then attach only those two edges.|請先分開目標邊緣、開始配對，再只連接這一對邊緣。
 Guided pairing is unavailable. Reload the console.|Guided pairing is unavailable. Reload the console.|無法使用引導配對。請重新載入控制台。
@@ -711,7 +679,7 @@ No live identity data|No live identity data|尚無即時識別資料
 Gateway disconnected|Gateway disconnected|網關已斷線
 Node offline|Node offline|本模組已離線
 Node telemetry stale|Node telemetry stale|本模組遙測已逾時
-Hall data unavailable|Hall data unavailable|無可用霍爾資料
+IR data unavailable|IR data unavailable|無可用紅外線資料
 Detected; identity hardware disabled|Detected; identity hardware disabled|已偵測；識別硬體未啟用
 Detected; identity hardware error|Detected; identity hardware error|已偵測；識別硬體發生錯誤
 Detected; identity hardware unavailable|Detected; identity hardware unavailable|已偵測；無可用識別硬體
@@ -724,13 +692,13 @@ Waiting for peer telemetry|Waiting for peer telemetry|等待對端遙測資料
 Waiting for peer confirmation|Waiting for peer confirmation|等待對端確認
 Neighbor offline|Neighbor offline|鄰接模組已離線
 Identity conflict|Identity conflict|識別資料不一致
-Hall state conflict|Hall state conflict|霍爾狀態不一致
+IR state conflict|IR state conflict|紅外線狀態不一致
 Confirmed|Confirmed|已確認
 Ready|Ready|已就緒
 Disabled; install and enable edge identity hardware|Disabled; install and enable edge identity hardware|未啟用；請安裝並啟用邊緣識別硬體
 Identity hardware error|Identity hardware error|識別硬體發生錯誤
 Identity hardware unavailable|Identity hardware unavailable|無可用識別硬體
-Confirmed neighbors require matching identities and active Hall sensors on both modules. Display positions are configured coordinates.|Confirmed neighbors require matching identities and active Hall sensors on both modules. Display positions are configured coordinates.|兩端識別資料吻合且霍爾均偵測到磁鐵，才確認為相鄰模組。畫面位置使用預先設定的座標。
+Confirmed neighbors require matching identities and active IR sensors on both modules. Display positions are configured coordinates.|Confirmed neighbors require matching identities and active IR sensors on both modules. Display positions are configured coordinates.|兩端識別資料吻合且紅外線均偵測到紅外線，才確認為相鄰模組。畫面位置使用預先設定的座標。
 Live route execution is unavailable: neighboring modules can be detected, but no inspection robot or route executor is configured.|Live route execution is unavailable: neighboring modules can be detected, but no inspection robot or route executor is configured.|實體路徑尚無法執行：系統可偵測鄰接模組，但尚未設定巡檢機器人或路徑執行裝置。
 D6–D8 configuration：|D6–D8 Configuration:|D6–D8 編號設定：
 Manual / unavailable|Manual / unavailable|手動設定／無可用資料
@@ -740,12 +708,12 @@ Unavailable|Unavailable|無法使用
 DETECTED|DETECTED|已偵測
 clear|clear|未偵測
 grounded|grounded|接地
-Hall states report magnet/contact detection. Neighbor identities and physical routing require a configured map.|Hall states report magnet/contact detection. Neighbor identities and physical routing require a configured map.|霍爾狀態表示磁鐵或接觸偵測結果；鄰接節點識別與實體路徑需先設定對應圖。
+IR states report infrared detection. Neighbor identities and physical routing require a configured map.|IR states report infrared detection. Neighbor identities and physical routing require a configured map.|紅外線狀態表示紅外線或接觸偵測結果；鄰接節點識別與實體路徑需先設定對應圖。
 Simulation: all modules enabled.|Simulation: all modules enabled.|模擬模式：所有模組已啟動。
 Simulation: all modules disabled.|Simulation: all modules disabled.|模擬模式：所有模組已停止。
 Simulation route|Simulation route|模擬路徑
 Simulation data is active until hardware telemetry is connected|Simulation data is active until hardware telemetry is connected|接上硬體遙測前使用模擬數據
-Live route planning is unavailable: Hall sensors detect contact, but do not identify neighboring nodes. Configure a physical map first.|Live route planning is unavailable: Hall sensors detect contact, but do not identify neighboring nodes. Configure a physical map first.|無法規劃實體路徑：霍爾感測器只能偵測接觸，無法辨識鄰接節點。請先設定實體對應圖。
+Live route planning is unavailable: IR sensors detect contact, but do not identify neighboring nodes. Configure a physical map first.|Live route planning is unavailable: IR sensors detect contact, but do not identify neighboring nodes. Configure a physical map first.|無法規劃實體路徑：紅外線感測器只能偵測接觸，無法辨識鄰接節點。請先設定實體對應圖。
 Disconnect hardware? The last real readings will be retained.|Disconnect hardware? The last real readings will be retained.|是否中斷硬體連線？最後的實測讀數將予保留。
 Hardware disconnected; last real readings retained.|Hardware disconnected; last real readings retained.|硬體已斷線；已保留最後實測讀數。
 USB Serial requires desktop Chrome/Edge on HTTPS or localhost. Use the local HTTP console with the Wi-Fi gateway otherwise.|USB Serial requires desktop Chrome/Edge on HTTPS or localhost. Use the local HTTP console with the Wi-Fi gateway otherwise.|USB Serial 需使用桌面版 Chrome／Edge，並以 HTTPS 或 localhost 開啟。其他情況請透過本機 HTTP 控制台連接 Wi-Fi 網關。

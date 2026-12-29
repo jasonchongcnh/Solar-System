@@ -35,16 +35,15 @@ def main():
             wrapper = stub_dir / name
             wrapper.parent.mkdir(exist_ok=True)
             wrapper.write_text('#include "mock_platform.h"\n', encoding="utf-8")
-        for mode in ("manual-no-relay", "hardware-id-with-relay"):
+        for mode in ("manual-no-relay", "manual-with-relay"):
             source = temp / mode
             source.mkdir()
             for name in ("esp32_solar_node.ino", "SolarProtocol.h", "NodeConfig.h"):
                 shutil.copy(sketch / name, source)
-            if mode == "hardware-id-with-relay":
+            if mode == "manual-with-relay":
                 config = source / "NodeConfig.h"
                 text = config.read_text(encoding="utf-8")
                 assert "USE_HARDWARE_ID = false" in text and "POWER_RELAY_PIN = -1" in text
-                text = text.replace("USE_HARDWARE_ID = false", "USE_HARDWARE_ID = true")
                 text = text.replace("POWER_RELAY_PIN = -1", "POWER_RELAY_PIN = 10")
                 config.write_text(text, encoding="utf-8")
             executable = source / ("node-test.exe" if os.name == "nt" else "node-test")

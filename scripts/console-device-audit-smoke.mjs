@@ -56,7 +56,7 @@ try {
     checks.reportUsesActualAlerts = /0.*0.*0/.test(buildDailySummaryReportData('en').alerts);
     let sequence = 0;
     const packet = updates => JSON.stringify({ type: 'telemetry', id: 1, mac: '02:11:22:33:44:01',
-      boot_id: 9, seq: ++sequence, status: 'online', enabled: true, hall_mask: 0,
+      boot_id: 9, seq: ++sequence, status: 'online', enabled: true, ir_mask: 0,
       power: 5, voltage: 12, temp: 70, ...updates });
     const before = 0; // Connecting clears the five seeded demonstration notices.
     parseHardwarePacket(packet({ q: '<img data-coordinate-injection src=x>', r: 0 }));

@@ -1,18 +1,18 @@
 # Optional hardware: automatic identification of attached modules
 
-**Keeping the existing hardware?** Use [guided Hall pairing](GUIDED-NEIGHBORS.md)
+**Keeping the existing hardware?** Use [guided IR pairing](GUIDED-NEIGHBORS.md)
 to confirm and save the module ID on each attached edge. The optional hardware
 below is only needed for automatic electronic identification.
 
 This extension adds a separate identity channel at each edge of the XIAO ESP32-C3
-MQTT nodes. A Hall switch still reports magnetic presence. The new edge channel
+MQTT nodes. A TEFT4300 reports incident infrared light. The new edge channel
 exchanges the module ID, edge number, boot identity and MAC address with the
 module attached to that particular edge. MQTT carries these observations through
 the existing broker and UNO R4 gateway to the console.
 
 **Additional hardware is required on every module that participates.** The
-feature ships disabled, so uploading the default sketch retains Hall-only
-operation. Installing this software alone does not give fixed magnets an ID.
+feature ships disabled, so uploading the default sketch retains IR-only
+operation. Installing this software alone does not give IR emitters an ID.
 
 ## Hardware per module
 
@@ -33,14 +33,14 @@ The [NXP SC16IS752/762 datasheet](https://www.nxp.com/docs/en/data-sheet/SC16IS7
 documents the dual UART, FIFO, clock and register interface. The
 [Seeed XIAO ESP32-C3 pin guide](https://wiki.seeedstudio.com/XIAO_ESP32C3_Pin_Multiplexing/)
 documents the board labels. D9 is GPIO9 and also the BOOT pin: the added I2C
-hardware must release it HIGH at reset. D4/D5 remain Hall inputs in this project;
+hardware must release it HIGH at reset. D4 selects the multiplexer channel, so
 the firmware explicitly moves I2C to D9/D10.
 
 ### XIAO wiring
 
 | XIAO connection | Function |
 | --- | --- |
-| D0–D5 | Existing Hall inputs for sides 0–5 |
+| D1, D2–D4 | IR receiver input and three channel selectors |
 | D9 / GPIO9 | SDA for all three local UART bridges |
 | D10 / GPIO10 | SCL for all three local UART bridges |
 | 3V3 | Local bridge supply and pull-up reference |
@@ -52,9 +52,9 @@ Wire addresses**, not the 8-bit read/write address bytes printed in NXP's table.
 
 | Bridge | A1 strap | A0 strap | Address | Channel A | Channel B |
 | --- | --- | --- | --- | --- | --- |
-| 0 | VDD | VDD | `0x48` | Side 0 / Hall D0 | Side 1 / Hall D1 |
-| 1 | VDD | GND | `0x49` | Side 2 / Hall D2 | Side 3 / Hall D3 |
-| 2 | GND | VDD | `0x4C` | Side 4 / Hall D4 | Side 5 / Hall D5 |
+| 0 | VDD | VDD | `0x48` | Side 0 / IR Y0 | Side 1 / IR Y1 |
+| 1 | VDD | GND | `0x49` | Side 2 / IR Y2 | Side 3 / IR Y3 |
+| 2 | GND | VDD | `0x4C` | Side 4 / IR Y4 | Side 5 / IR Y5 |
 
 Bridge address, SDA/SCL pins and oscillator frequency are configurable in
 `esp32_mqtt_solar_node/NodeConfig.h`. Board jumpers can use different labels;
@@ -70,17 +70,17 @@ Module 1: bridge 1, channel A       Module 4: bridge 2, channel B
                    TX ----------> RX
                    RX <---------- TX
                   GND ----------- GND
-                 Hall D2         Hall D5
+                 IR Y2         IR Y5
 ```
 
-Side numbering is tied to the wired Hall input and UART channel. Number the
+Side numbering is tied to the wired IR input and UART channel. Number the
 physical edges consistently on each module. The software does not assume that
 the other side is `(side + 3) % 6`; rotated modules report their own edge number.
 
 ## Enable and upload
 
 1. Fit the bridges and edge contacts on two modules first. Confirm the addresses,
-   oscillator frequency, signal crossing and Hall-to-port correspondence.
+   oscillator frequency, signal crossing and IR-to-port correspondence.
 2. In each node's `NodeConfig.h`, set `SOLAR_EDGE_IDENTITY_ENABLED` to `1` and
    assign its existing unique `MANUAL_NODE_ID` (1–8). Keep **USB CDC On Boot**
    enabled for the XIAO ESP32-C3.
@@ -96,7 +96,7 @@ the other side is `(side + 3) % 6`; rotated modules report their own edge number
 The sketches require only their existing Arduino dependencies plus the board
 package's built-in `Wire` library; the bridge driver is included in the node
 folder. Enable the feature on every node that should identify its neighbors.
-Old Hall-only nodes remain readable, but cannot supply a neighbor identity.
+IR-only nodes cannot supply a neighbor identity.
 
 ## What the program confirms
 
@@ -104,12 +104,12 @@ Each occupied edge sends an identity frame periodically. A new connection uses a
 fresh random challenge. A peer must echo that challenge across the same UART
 port before its identity is reported. The frame includes a sequence and CRC;
 the receiver rejects malformed frames, its own identity and stale exchanges.
-The node drops its peer when the Hall input clears, the peer expires, or the
+The node drops its peer when the IR input clears, the peer expires, or the
 hardware stops responding. Buffered UART bytes are discarded after a service
 gap so old data cannot be treated as a newly received identity.
 
 The console marks a connection **Confirmed** only when fresh reports from both
-modules agree on the two endpoints, both Hall inputs are active, and the peer
+modules agree on the two endpoints, both IR inputs are active, and the peer
 MAC/boot identities match the current reports. A one-sided observation waits for
 peer confirmation. A hardware fault, conflicting report, offline node, expired
 identity or disconnected gateway removes confirmation. Replacing a module
@@ -123,7 +123,7 @@ The displayed q/r coordinates remain configured positions, not measured geometry
 ## MQTT data
 
 Node telemetry adds `neighbor_detection` (`disabled`, `ready` or `hardware_error`)
-and `edge_neighbors`, an array of exactly six entries in D0–D5 order. Each entry
+and `edge_neighbors`, an array of exactly six entries in Y0–Y5 order. Each entry
 is `null` or a locally confirmed peer:
 
 ```json
@@ -152,7 +152,7 @@ hardware timing still need measurement on the actual assembly.
 ## Bench checks
 
 Test every side, rotate a module, attach several pairs simultaneously, swap
-modules, remove only a data contact, remove a magnet, reboot either endpoint,
+modules, remove only a data contact, block an IR beam, reboot either endpoint,
 disconnect a bridge and stop MQTT. Confirm that the correct IDs reappear only
 after fresh exchanges and that old links lose confirmation. Test two modules
 with the same configured ID and correct the IDs before expanding the array.

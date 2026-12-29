@@ -2,7 +2,7 @@
 #include <Arduino.h>
 
 // XIAO ESP32-C3. See ../IR.md for wiring and calibration.
-// Legacy hall_* telemetry names preserve the existing six edge bits.
+// ir_mask bits 0 through 5 correspond to receiver channels Y0 through Y5.
 namespace NodeConfig {
 constexpr uint8_t IR_INPUT = D1;
 constexpr uint8_t IR_SELECT[3] = {D2, D3, D4}; // S0 (LSB), S1, S2

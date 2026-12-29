@@ -23,7 +23,7 @@ void resetNode() {
   txBusy=txCompleted=ready=gatewayBound=haveCommand=false;
   enabled=NodeConfig::POWER_RELAY_PIN < 0;
   telemetryDirty=telemetryRequested=telemetryOutstanding=false;
-  nodeId=NodeConfig::MANUAL_NODE_ID; configBits=MANUAL_CONFIG; hallMask=0;
+  nodeId=NodeConfig::MANUAL_NODE_ID; configBits=MANUAL_CONFIG; irMask=0;
   memset(gatewayMac,0,6); telemetryAttempts=0;
   bootId=gatewayBootId=nextSequence=lastTelemetryAt=nextPeriodicAt=retryAt=nextRadioAt=0;
   lastUptimeTick=0; elapsedUptimeMs=0; coordQ=coordR=0;
@@ -46,12 +46,13 @@ Control command(uint32_t sequence, uint8_t kind=SET_POWER, uint8_t param=1) {
 
 void testSetupAndId() {
   setupNode(); assert(bootId != 0);
-  for (uint8_t pin : NodeConfig::HALL_PINS) assert(mockPinModes[pin]==INPUT_PULLUP);
+  assert(mockPinModes[D1]==INPUT);
+  for (auto pin : NodeConfig::IR_SELECT) assert(mockPinModes[pin]==OUTPUT);
   if (NodeConfig::USE_HARDWARE_ID) {
     assert(nodeId==6 && configBits==5);
     for (uint8_t pin : NodeConfig::HARDWARE_ID_PINS) assert(mockPinModes[pin]==INPUT_PULLUP);
     mockPinLevels[D6]=mockPinLevels[D8]=HIGH;
-    pollHallInputs(2000); assert(nodeId==6 && configBits==5);
+    pollIRInputs(2000); assert(nodeId==6 && configBits==5);
   } else {
     assert(nodeId==1 && configBits==MANUAL_CONFIG);
     for (uint8_t pin : NodeConfig::HARDWARE_ID_PINS) assert(mockPinModes[pin]==-1);
@@ -67,12 +68,16 @@ void testSetupAndId() {
 
 void testDebounceAndRollover() {
   setupNode();
-  mockPinLevels[D0]=LOW; pollHallInputs(100); pollHallInputs(124); assert(hallMask==0);
-  mockPinLevels[D0]=HIGH; pollHallInputs(125);
-  mockPinLevels[D0]=LOW; pollHallInputs(130); pollHallInputs(154); assert(hallMask==0);
-  pollHallInputs(155); assert(hallMask==1 && telemetryDirty);
-  mockPinLevels[D1]=LOW; pollHallInputs(0xfffffff0U); pollHallInputs(9); assert(hallMask==3);
-  mockPinLevels[D0]=HIGH; pollHallInputs(20); pollHallInputs(45); assert(hallMask==2);
+  uint32_t t=0xfffffff0U;
+  for (unsigned mask=0; mask<64; ++mask) {
+    mockIR=mask;
+    auto before=irMask;
+    pollIRInputs(t); assert(irMask==before);
+    pollIRInputs(t+49); assert(irMask==before);
+    pollIRInputs(t+50); assert(irMask==mask);
+    t+=100;
+  }
+  mockIR=0;
 }
 
 void testReceiptValidationAndQueue() {

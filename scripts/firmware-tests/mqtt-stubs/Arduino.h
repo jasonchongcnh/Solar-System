@@ -44,7 +44,13 @@ inline void randomSeed(unsigned long) {}
 inline long random(long low, long) { return low + 20; }
 inline void delay(uint32_t ms) { Mock::now += ms; }
 inline void pinMode(uint8_t pin, int mode) { ++Mock::gpioModes[pin]; Mock::gpioLastMode[pin] = mode; }
-inline int digitalRead(uint8_t pin) { ++Mock::gpioReads[pin]; return Mock::gpioLevels[pin]; }
+static unsigned mockIR = 0;
+inline void delayMicroseconds(unsigned) {}
+inline int digitalRead(uint8_t pin) { ++Mock::gpioReads[pin]; if (pin == D1) {
+    unsigned side = Mock::gpioLevels[D2] | (Mock::gpioLevels[D3]<<1) | (Mock::gpioLevels[D4]<<2);
+    return mockIR & (1U << side) ? LOW : HIGH;
+  }
+  return Mock::gpioLevels[pin]; }
 inline void digitalWrite(uint8_t pin, int level) { ++Mock::gpioWrites[pin]; Mock::gpioLevels[pin] = level; }
 struct MockSerial {
   std::string output; std::deque<char> input;

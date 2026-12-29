@@ -20,7 +20,7 @@ enum Flags : uint8_t { ENABLED = 1, POWER_CONTROL_AVAILABLE = 2 };
 struct __attribute__((packed)) Header { uint16_t magic; uint8_t version; uint8_t type; };
 struct __attribute__((packed)) Telemetry {
   Header header;
-  uint8_t nodeId, hallMask, configBits, flags;
+  uint8_t nodeId, irMask, configBits, flags;
   uint32_t bootId, sequence, uptimeSec;
   int8_t q, r;
 };
