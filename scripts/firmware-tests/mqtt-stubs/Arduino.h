@@ -53,6 +53,7 @@ inline int digitalRead(uint8_t pin) { ++Mock::gpioReads[pin]; if (pin == D1) {
   return Mock::gpioLevels[pin]; }
 inline void digitalWrite(uint8_t pin, int level) { ++Mock::gpioWrites[pin]; Mock::gpioLevels[pin] = level; }
 struct MockSerial {
+  explicit operator bool() const { return true; }
   std::string output; std::deque<char> input;
   void begin(unsigned long) {}
   int available() { return int(input.size()); }

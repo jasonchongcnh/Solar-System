@@ -45,6 +45,7 @@ void digitalWrite(int pin, int level) { mockPinLevels[pin]=level; ++mockPinWrite
 void pinMode(int pin, int mode) { mockPinModes[pin]=mode; }
 uint32_t esp_random() { return ++mockRandom; }
 struct MockSerial {
+  explicit operator bool() const { return true; }
   void begin(int) {}
   void println(const char *) {}
   template<typename... Args> void printf(const char *, Args...) {}

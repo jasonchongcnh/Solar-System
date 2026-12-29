@@ -8,8 +8,11 @@
 Check the IR readings and restart pairing.|Check the IR readings and restart pairing.|請檢查紅外線訊號並重新配對。
 Separate the two edges and select Start pairing. Align one pair of edges, check both node IDs and Y channels, then select Confirm pairing.|Separate the two edges and select Start pairing. Align one pair of edges, check both node IDs and Y channels, then select Confirm pairing.|分開兩個側邊並選擇「開始配對」。對準一組側邊，核對兩個節點編號及 Y 通道，再選擇「確認配對」。
 Pairings are saved only in this browser. Reconfirm saved pairs after reloading.|Pairings are saved only in this browser. Reconfirm saved pairs after reloading.|配對只儲存在此瀏覽器中。重新載入後請再次確認配對。
+Missing IR fields. Check firmware version.|Missing IR fields. Check firmware version.|缺少紅外線資料欄位，請檢查韌體版本。
+Invalid IR readings.|Invalid IR readings.|紅外線資料格式錯誤。
+Waiting for fresh readings|Waiting for fresh readings|等候最新讀數
 IR monitor|IR monitor|紅外線監測
-Connect a gateway to see IR readings.|Connect a gateway to see IR readings.|連接網關以查看紅外線訊號。
+Connect a node over USB or select a gateway.|Connect a node over USB or select a gateway.|透過 USB 連接節點或選擇網關。
 Waiting for node telemetry|Waiting for node telemetry|等候節點回傳資料
 1 = IR detected · 0 = clear · — = unavailable|1 = IR detected · 0 = clear · — = unavailable|1 = 偵測到紅外線 · 0 = 無訊號 · — = 無資料
 IR alone cannot identify the neighboring node.|IR alone cannot identify the neighboring node.|單憑紅外線訊號無法識別相鄰節點。
@@ -55,7 +58,7 @@ ESP32 MQTT Node .ino|ESP32 MQTT Node .ino|ESP32 MQTT 節點 .ino
 UNO R4 / ESP32 firmware and wiring|UNO R4 / ESP32 firmware and wiring|UNO R4／ESP32 韌體與接線
 UNO R4 / MQTT setup|UNO R4 / MQTT setup|UNO R4／MQTT 設定指南
 Gateway responded|Gateway responded|網關已應答
-連線網關 (USB Serial)|Connect gateway (USB Serial)
+連線節點或網關 (USB Serial)|Connect node or gateway (USB Serial)
 斷開網關 (USB)|Disconnect gateway (USB)
 Live gateway connected|Live gateway connected|即時網關已連接
 Real Hardware Mode|Real hardware mode|實體硬體模式

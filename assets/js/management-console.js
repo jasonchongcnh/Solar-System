@@ -558,7 +558,11 @@
     }
 
     function readIRPayload(data) {
-      const mask = data.ir_mask;
+      let mask = data.ir_mask;
+      if (mask === undefined && Array.isArray(data.ir_channels) && data.ir_channels.length === 6
+          && data.ir_channels.every(value => typeof value === 'boolean')) {
+        mask = data.ir_channels.reduce((bits, active, side) => bits | (Number(active) << side), 0);
+      }
       if (!Number.isInteger(mask) || mask < 0 || mask > 63) {
         return { irMask: null, irValidMask: 0, irChannels: null };
       }
@@ -610,7 +614,7 @@
       if (record.irChannels && (!record.irSampleCurrent || !record.lastReport ||
           now - record.lastReport >= NEIGHBOR_IDENTITY_TIMEOUT_MS)) return state('stale', 'Node telemetry stale');
       if (isRecordStale(record)) return state('stale', 'Node telemetry stale');
-      if (!record.irChannels) return state('unavailable', 'IR data unavailable');
+      if (!record.irChannels) return state('unavailable', record.irError || 'IR data unavailable');
       if (!record.irChannels[side]) return state('clear', 'clear');
       if (record.neighborDetection === 'disabled') return state('disabled', 'Detected; use guided pairing');
       if (record.neighborDetection === 'hardware_error') return state('hardware_error', 'Detected; identity hardware error');
@@ -653,13 +657,13 @@
 
     function irRow(id, record) {
       const state = !isHardwareConnected || record.status === 'offline' ? 'Offline'
-        : !record.irSampleCurrent ? 'No digital data'
+        : !record.irSampleCurrent ? (record.irError || 'Waiting for fresh readings')
         : !record.lastReport || Date.now() - record.lastReport >= NEIGHBOR_IDENTITY_TIMEOUT_MS ? 'Stale' : 'Live';
       const cells = Array.from({ length: 6 }, (_, side) => {
         const value = state === 'Live' ? Number(record.irChannels[side]) : '—';
         return `<span data-ir-side="${side}" data-ir-value="${value}">Y${side}<b>${value}</b></span>`;
       }).join('');
-      return `<div class="ir-node" data-ir-node="${id}"><div><strong>HEX-${String(id).padStart(2, '0')}</strong><span>${state}</span></div>
+      return `<div class="ir-node" data-ir-node="${id}"><div><strong>HEX-${String(id).padStart(2, '0')}</strong><span>${record.directUsb ? 'USB · ' : ''}<span>${state}</span></span></div>
         <div class="ir-grid">${cells}</div></div>`;
     }
 
@@ -668,7 +672,7 @@
       if (!panel) return;
       const rows = [...deviceTelemetry].filter(([, r]) => r.source === TELEMETRY_SOURCE_LIVE && r.pairingEligible !== false)
         .sort(([a], [b]) => a - b).map(([id, r]) => irRow(id, r)).join('');
-      const html = rows || (isHardwareConnected ? '<span>Waiting for node telemetry</span>' : '<span>Connect a gateway to see IR readings.</span>');
+      const html = rows || (isHardwareConnected ? '<span>Waiting for node telemetry</span>' : '<span>Connect a node over USB or select a gateway.</span>');
       if (panel._irHtml !== html) {
         panel.innerHTML = html;
         panel._irHtml = html;
@@ -685,6 +689,7 @@
         ready: 'Ready', hardware_error: 'Identity hardware error', invalid: 'Invalid neighbor data',
         unavailable: 'Guided pairing available'
       }[record.neighborDetection] || 'Guided pairing available';
+      if (ir && !record.irChannels) return irRow(id, record);
       const rows = Array.from({ length: 6 }, (_, side) => {
         const state = getNeighborSideState(id, side);
         const destination = state.neighbor ? ` → HEX-${String(state.neighbor.id).padStart(2, '0')} ${edge}${state.neighbor.side}` : '';
@@ -1189,7 +1194,7 @@
           badge.className = 'status-pill warning';
           badge.style.cursor = 'pointer';
         }
-        if (btnText) btnText.textContent = '連線網關 (USB Serial)';
+        if (btnText) btnText.textContent = '連線節點或網關 (USB Serial)';
         if (endp) endp.textContent = hardwareSessionStarted ? '未連接 (保留最後實測資料)' : '未連接 (模擬模式運行中)';
         if (netStatus) netStatus.textContent = hardwareSessionStarted ? 'Disconnected' : 'Standby (Simulation)';
         if (netRxEl) netRxEl.title = 'Simulation data is active until hardware telemetry is connected';
@@ -1588,6 +1593,9 @@
           }, options.demo === true ? TELEMETRY_SOURCE_SIM : TELEMETRY_SOURCE_LIVE);
           // A missing IR payload must not retain an earlier measurement.
           Object.assign(telemetry, irPayload);
+          telemetry.directUsb = data.transport === 'node_usb';
+          telemetry.irError = irPayload.irChannels ? '' : data.ir_mask === undefined && data.ir_channels === undefined
+            ? 'Missing IR fields. Check firmware version.' : 'Invalid IR readings.';
           telemetry.irSampleCurrent = irPayload.irChannels != null && options.demo !== true;
           telemetry.configBits = Number.isInteger(data.config_bits) ? data.config_bits : null;
           telemetry.bootId = validNeighborUint(data.boot_id, true) ? data.boot_id : null;

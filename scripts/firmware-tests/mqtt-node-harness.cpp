@@ -112,6 +112,12 @@ void irTelemetryTests() {
   check(active["ir_mask"] == 63 && active["seq"].as<uint32_t>() > firstSeq, "changed six-IR state publishes a newer sequence");
   check(active["mac"] == "02:00:00:00:00:01" && active["rssi"] == -61, "telemetry includes actual mocked AP link metadata");
   check(telemetryCount() == initialCount + 1, "debounced changes are coalesced into one publication");
+  Serial.output.clear();
+  publishUsbIR(Mock::now + 501);
+  JsonDocument usb;
+  check(!deserializeJson(usb, Serial.output) && usb["transport"] == "node_usb" &&
+        usb["ir_mask"] == 63 && usb["id"] == nodeId && usb["mac"] == WiFi.macAddress(),
+        "USB reports the debounced mask and node identity");
   const size_t afterChange = telemetryCount();
   Mock::now += NodeConfig::TELEMETRY_PERIOD_MS; loop();
   check(telemetryCount() == afterChange + 1, "periodic telemetry continues without IR changes");
