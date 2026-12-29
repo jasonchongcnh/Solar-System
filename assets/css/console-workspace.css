@@ -301,3 +301,13 @@ body.auth-locked .app-wrapper { max-height: 100dvh; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.ir-monitor { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; font-size: 12px; }
+.ir-monitor h3 { font-size: 14px; margin: 0 0 10px; }
+.ir-monitor small { display:block; margin-top: 6px; color: var(--text-secondary); line-height: 1.5; }
+.ir-node { margin: 10px 0; font-size: 12px; }
+.ir-node > div:first-child { display:flex; justify-content:space-between; margin-bottom: 6px; }
+.ir-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:4px; }
+.ir-grid span { text-align:center; border:1px solid var(--line); background:var(--surface-muted); border-radius:6px; font: 11px/1.4 var(--font-tech); padding:4px 0; }
+.ir-grid b { display:block; font-size:15px; }
+.ir-grid [data-ir-value="1"] { color:white; background:#087458; border-color:#087458; }

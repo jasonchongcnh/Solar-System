@@ -641,6 +641,8 @@
       if (!record || record.source !== TELEMETRY_SOURCE_LIVE) return state('unavailable', 'No live identity data');
       if (!isHardwareConnected) return state('disconnected', 'Gateway disconnected');
       if (record.status === 'offline') return state('offline', 'Node offline');
+      if (record.hallMode === 'digital' && record.halls && (!record.hallSampleCurrent || !record.lastReport ||
+          now - record.lastReport >= NEIGHBOR_IDENTITY_TIMEOUT_MS)) return state('stale', 'Node telemetry stale');
       if (isRecordStale(record)) return state('stale', 'Node telemetry stale');
       if (!record.halls) return state('unavailable', 'Hall data unavailable');
       if (record.halls[side] === null) return state('unavailable', 'Hall presence unknown; check analog setup');
@@ -715,9 +717,35 @@
       </div>`;
     }
 
+    function irRow(id, record) {
+      const state = !isHardwareConnected || record.status === 'offline' ? 'Offline'
+        : !record.hallSampleCurrent || record.hallMode !== 'digital' ? 'No digital data'
+        : !record.lastReport || Date.now() - record.lastReport >= NEIGHBOR_IDENTITY_TIMEOUT_MS ? 'Stale' : 'Live';
+      const cells = Array.from({ length: 6 }, (_, side) => {
+        const value = state === 'Live' ? Number(record.halls[side]) : '—';
+        return `<span data-ir-side="${side}" data-ir-value="${value}">Y${side}<b>${value}</b></span>`;
+      }).join('');
+      return `<div class="ir-node" data-ir-node="${id}"><div><strong>HEX-${String(id).padStart(2, '0')}</strong><span>${state}</span></div>
+        <div class="ir-grid">${cells}</div></div>`;
+    }
+
+    function refreshIRMonitor() {
+      const panel = document.getElementById('irReadings');
+      if (!panel) return;
+      const rows = [...deviceTelemetry].filter(([, r]) => r.source === TELEMETRY_SOURCE_LIVE && r.pairingEligible !== false)
+        .sort(([a], [b]) => a - b).map(([id, r]) => irRow(id, r)).join('');
+      const html = rows || (isHardwareConnected ? '<span>Waiting for node telemetry</span>' : '<span>Connect a gateway to see IR readings.</span>');
+      if (panel._irHtml !== html) {
+        panel.innerHTML = html;
+        panel._irHtml = html;
+      }
+    }
+
     function renderNeighborDetails(id) {
       const record = deviceTelemetry.get(id);
       if (!record) return '';
+      const ir = record.hallMode === 'digital' && record.source === TELEMETRY_SOURCE_LIVE && record.pairingEligible !== false;
+      const edge = ir ? 'Y' : 'D';
       const readiness = {
         disabled: 'Guided pairing available',
         ready: 'Ready', hardware_error: 'Identity hardware error', invalid: 'Invalid neighbor data',
@@ -725,14 +753,15 @@
       }[record.neighborDetection] || 'Guided pairing available';
       const rows = Array.from({ length: 6 }, (_, side) => {
         const state = getNeighborSideState(id, side);
-        const destination = state.neighbor ? ` → HEX-${String(state.neighbor.id).padStart(2, '0')} D${state.neighbor.side}` : '';
-        return `<div data-neighbor-side="${side}" data-neighbor-state="${state.kind}">D${side}${destination} · <span>${state.label}</span></div>`;
+        const destination = state.neighbor ? ` → HEX-${String(state.neighbor.id).padStart(2, '0')} ${edge}${state.neighbor.side}` : '';
+        return `<div data-neighbor-side="${side}" data-neighbor-state="${state.kind}">${edge}${side}${destination} · <span>${state.label}</span></div>`;
       }).join('');
-      return `<b style="color:var(--accent-on)">Hall D0–D5：</b>${record.halls ? record.halls.map((active, side) => `D${side}: ${active === null ? 'UNKNOWN' : active ? 'DETECTED' : 'clear'}`).join(' · ') : '--'}<br>
-        ${renderHallAnalogDetails(record)}
+      const summary = ir ? irRow(id, record) : `<b style="color:var(--accent-on)">Hall D0–D5：</b>${record.halls ? record.halls.map((active, side) => `D${side}: ${active === null ? 'UNKNOWN' : active ? 'DETECTED' : 'clear'}`).join(' · ') : '--'}<br>
+        ${renderHallAnalogDetails(record)}`;
+      return `${summary}
         <b style="color:var(--accent-on)">Neighbor detection:</b> <span>${readiness}</span>
         <div style="margin:6px 0" aria-live="polite">${rows}</div>
-        <small>Analog neighbors are inferred from simultaneous ADC changes. Connect one pair at a time and check module labels. Display positions are configured coordinates.</small>`;
+        <small>${ir ? 'IR alone cannot identify the neighboring node.' : 'Analog neighbors are inferred from simultaneous ADC changes. Connect one pair at a time and check module labels. Display positions are configured coordinates.'}</small>`;
     }
 
     function refreshNeighborDetails() {
@@ -746,6 +775,7 @@
     }
 
     function refreshNeighborTopology() {
+      refreshIRMonitor();
       updateGuidedPairing();
       refreshGuidedPairingDialog();
       if (!hardwareSessionStarted) return;
@@ -1637,7 +1667,7 @@
           }, options.demo === true ? TELEMETRY_SOURCE_SIM : TELEMETRY_SOURCE_LIVE);
           // A missing Hall payload must not retain an earlier measurement.
           Object.assign(telemetry, hallPayload);
-          telemetry.hallSampleCurrent = hallPayload.hallMode === 'analog' && options.demo !== true;
+          telemetry.hallSampleCurrent = hallPayload.halls != null && hallPayload.hallMode !== 'invalid' && options.demo !== true;
           telemetry.configBits = Number.isInteger(data.config_bits) ? data.config_bits : null;
           telemetry.bootId = validNeighborUint(data.boot_id, true) ? data.boot_id : null;
           telemetry.sequence = validNeighborUint(data.seq) ? data.seq : null;

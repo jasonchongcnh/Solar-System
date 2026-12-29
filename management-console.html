@@ -9,7 +9,7 @@
   <title>水面智慧浮動太陽能發電系統 - 管理控制台</title>
   <script src="assets/js/theme.js"></script>
   <link rel="stylesheet" href="assets/css/management-console.css">
-  <link rel="stylesheet" href="assets/css/console-workspace.css">
+  <link rel="stylesheet" href="assets/css/console-workspace.css?v=20261218">
   <link rel="stylesheet" href="assets/css/theme.css">
 </head>
 
@@ -301,6 +301,12 @@
                     <span>🧪</span><span>注入測試</span>
                   </button>
                 </div>
+                <section class="ir-monitor" aria-labelledby="irHeading">
+                  <h3 id="irHeading">IR monitor</h3>
+                  <div id="irReadings"><span>Connect a gateway to see IR readings.</span></div>
+                  <small>1 = IR detected · 0 = clear · — = unavailable</small>
+                  <small>IR alone cannot identify the neighboring node.</small>
+                </section>
               </div>
 
             </div>
@@ -792,8 +798,8 @@
   </div>
 
   <script src="assets/js/hall-neighbor-pairing.js?v=20261113"></script>
-  <script src="assets/js/management-console.js?v=20261113"></script>
-  <script src="assets/js/management-console-i18n.js?v=20261113"></script>
+  <script src="assets/js/management-console.js?v=20261218"></script>
+  <script src="assets/js/management-console-i18n.js?v=20261218"></script>
   <script src="assets/js/vendor/lucide.min.js"></script>
   <script src="assets/js/console-workspace.js?v=20261113"></script>
 </body>

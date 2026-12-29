@@ -46,7 +46,9 @@ try {
     };
     parseHardwarePacket(JSON.stringify(packet));
     viewDevice(2);
+    const irValues = (root = '#irReadings') => [...document.querySelectorAll(root + ' [data-ir-value]')].map(cell => cell.dataset.irValue).join('');
     const initial = {
+      panel: irValues(), ir: irValues('#deviceNeighborDetails'),
       ids: [...deviceIds], halls: [...deviceTelemetry.get(2).halls],
       voltage: formatMeasurement(deviceTelemetry.get(2), 'voltage', 2),
       power: document.querySelector('#metricCurrentOutput').textContent,
@@ -64,6 +66,7 @@ try {
     parseHardwarePacket(JSON.stringify({ type: 'heartbeat', uptime: 100, last_rx_ago_ms: 31000 }));
     refreshHardwareHealth();
     const freshness = {
+      ir: irValues(),
       table: document.querySelector('#deviceTableBody').textContent,
       output: document.querySelector('#metricCurrentOutput').textContent,
       active: document.querySelector('#statActive').textContent,
@@ -83,9 +86,11 @@ try {
     const lastReport = deviceTelemetry.get(2).lastReport;
     parseHardwarePacket(JSON.stringify({ type: 'heartbeat', uptime: 8, last_rx_ago_ms: null }));
     const heartbeatPreservesReport = deviceTelemetry.get(2).lastReport === lastReport;
-    parseHardwarePacket(JSON.stringify({ ...packet, id: 8, config_bits: 7, seq: 1 }));
+    parseHardwarePacket(JSON.stringify({ ...packet, id: 8, config_bits: 7, seq: 1, hall_mode: "digital", hall_valid_mask: 63, hall_analog: null, hall_baseline_mv: null }));
     const discovered = [...deviceIds];
+    initial.multi = irValues();
     setHardwareConnected(false);
+    initial.offline = irValues();
     await new Promise(resolve => setTimeout(resolve, 3700));
     const retained = deviceTelemetry.get(2).source === 'live' && !hasMeasurement(deviceTelemetry.get(2), 'voltage');
     const sources = {};
@@ -99,8 +104,11 @@ try {
   assert.equal(result.initial.voltage, '--');
   assert.equal(result.initial.power, '--');
   assert.match(result.initial.table, /-- V/);
-  assert.match(result.initial.detail, /D0: DETECTED/);
-  assert.match(result.initial.detail, /D5: DETECTED/);
+  assert.equal(result.initial.panel, '101001');
+  assert.equal(result.initial.ir, '101001');
+  assert.equal(result.initial.multi, '101001101001');
+  assert.equal(result.freshness.ir, '—'.repeat(6));
+  assert.equal(result.initial.offline, '—'.repeat(12));
   assert.equal(result.initial.logs, 0);
   assert.equal(result.initial.edges, 0, 'Contact sensors must not invent neighbor identities');
   assert.equal(result.initial.report, '--');

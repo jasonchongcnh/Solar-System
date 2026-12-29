@@ -5,6 +5,14 @@
     // A missing third column means the original is already Traditional Chinese.
     // Keep protocol names, units, account IDs and hardware payloads unchanged.
     const CONSOLE_TRANSLATIONS = `
+IR monitor|IR monitor|紅外線監測
+Connect a gateway to see IR readings.|Connect a gateway to see IR readings.|連接網關以查看紅外線訊號。
+Waiting for node telemetry|Waiting for node telemetry|等候節點回傳資料
+1 = IR detected · 0 = clear · — = unavailable|1 = IR detected · 0 = clear · — = unavailable|1 = 偵測到紅外線 · 0 = 無訊號 · — = 無資料
+IR alone cannot identify the neighboring node.|IR alone cannot identify the neighboring node.|單憑紅外線訊號無法識別相鄰節點。
+No digital data|No digital data|無數位訊號資料
+Stale|Stale|資料逾時
+Live|Live|即時
 Browser storage is unavailable; settings could not be saved.|Browser storage is unavailable; settings could not be saved.|瀏覽器儲存空間無法使用；設定未儲存。
 Browser storage is unavailable; the password was not changed.|Browser storage is unavailable; the password was not changed.|瀏覽器儲存空間無法使用；密碼未變更。
 Signed in for this tab; browser session storage is unavailable.|Signed in for this tab; browser session storage is unavailable.|已登入此分頁；瀏覽器工作階段儲存空間無法使用。
