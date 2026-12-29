@@ -50,7 +50,7 @@ constexpr uint32_t EDGE_RETRY_MS = 3000;
 // Solar_V2 routes D6-D8 to power nets. Isolate before powering the board.
 constexpr bool USE_HARDWARE_ID = false;
 static_assert(!USE_HARDWARE_ID, "Solar_V2 has no ID straps");
-constexpr uint8_t MANUAL_NODE_ID = 1;  // Assign a DIFFERENT ID (1-8) to every node.
+constexpr uint8_t MANUAL_NODE_ID = 2;  // Assign a DIFFERENT ID (1-8) to every node.
 constexpr uint8_t HARDWARE_ID_PINS[3] = {D6, D7, D8};
 // Optional confirmed strap mode: D6=bit0, D7=bit1, D8=bit2; LOW=1.
 // ID = 1 + bits. All open = ID1; all grounded = ID8. Read once at startup.
