@@ -176,10 +176,25 @@ try {
     controller.enqueue(encode('x'.repeat(5000) + frame + '\n' + frame.slice(0, 23)));
     controller.enqueue(encode(frame.slice(23) + '\r\n'));
     await wait();
+    window.WebSocket = MockSocket;
+    await connectWebSocket('ws://example.test/offline');
+    const unavailable = wsClient;
+    unavailable.open();
+    await unavailable.onmessage({ data: '{"type":"error","code":"mqtt_offline"}' });
+    unavailable.close();
+    window.WebSocket = originalSocket;
+    const preserved = serialPort === port && isHardwareConnected && !wsClient;
     const framed = deviceTelemetry.get(3)?.irMask === 2;
     const oversized = terminalLogs.some(log => log.msg.includes('Oversized serial line'));
     const sent = await sendHardwareCommand({ cmd: 'ping' });
-    await disconnectSerial();
+    window.WebSocket = MockSocket;
+    await connectWebSocket('ws://example.test/working');
+    const working = wsClient;
+    working.open();
+    await working.onmessage({ data: '{"type":"pong","status":"listening"}' });
+    const switched = !serialPort && wsClient === working && isHardwareConnected;
+    disconnectWebSocket();
+    window.WebSocket = originalSocket;
     const released = closeUnlocked && serialPort === null && serialWriter === null && serialReader === null;
     const disconnectedSend = await sendHardwareCommand({ cmd: 'ping' });
 
@@ -196,9 +211,9 @@ try {
     errorController.error(new Error('USB unplugged'));
     await serialReadTask;
     const errorCleared = serialPort === null && serialReader === null && serialWriter === null && !isHardwareConnected;
-    return { staleCloseIgnored, ndjson, wsBounded, scheduled, cancelled, framed, oversized, sent, disconnectedSend, writes, released, errorCleared };
+    return { switched, preserved, staleCloseIgnored, ndjson, wsBounded, scheduled, cancelled, framed, oversized, sent, disconnectedSend, writes, released, errorCleared };
   });
-  for (const key of ['staleCloseIgnored', 'ndjson', 'wsBounded', 'scheduled', 'cancelled', 'framed', 'oversized', 'sent', 'released', 'errorCleared']) {
+  for (const key of ['switched', 'preserved', 'staleCloseIgnored', 'ndjson', 'wsBounded', 'scheduled', 'cancelled', 'framed', 'oversized', 'sent', 'released', 'errorCleared']) {
     assert.equal(transports[key], true, `Transport check failed: ${key}`);
   }
   assert.equal(transports.disconnectedSend, false);

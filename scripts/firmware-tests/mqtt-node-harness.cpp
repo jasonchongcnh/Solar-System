@@ -86,7 +86,7 @@ void retryTests() {
   check(Mock::mqttAttempts == 2 && Mock::stationStarts == 1, "broker retries do not rejoin healthy AP");
   Mock::mqttConnectResult = true; Mock::now += MC::RETRY_MS; loop();
   check(mqtt.connected() && Mock::stationStarts == 1, "node recovers when AP-local broker starts");
-  mqtt.live = false; Mock::wifiStatus = WL_DISCONNECTED; Mock::now += MC::RETRY_MS; loop();
+  Mock::wifiStatus = WL_DISCONNECTED; Mock::now += MC::RETRY_MS; loop();
   check(Mock::stationStarts == 2 && Mock::lastStationSsid == APConfig::SSID, "lost AP connection rejoins the UNO AP");
 }
 void irTelemetryTests() {
@@ -116,7 +116,7 @@ void irTelemetryTests() {
   publishUsbIR(Mock::now + 501);
   JsonDocument usb;
   check(!deserializeJson(usb, Serial.output) && usb["transport"] == "node_usb" &&
-        usb["ir_mask"] == 63 && usb["id"] == nodeId && usb["mac"] == WiFi.macAddress(),
+        usb["wifi_connected"] == true && usb["mqtt_connected"] == true && usb["ir_mask"] == 63 && usb["id"] == nodeId && usb["mac"] == WiFi.macAddress(),
         "USB reports the debounced mask and node identity");
   const size_t afterChange = telemetryCount();
   Mock::now += NodeConfig::TELEMETRY_PERIOD_MS; loop();

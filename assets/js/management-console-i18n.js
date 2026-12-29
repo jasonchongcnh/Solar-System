@@ -5,6 +5,7 @@
     // A missing third column means the original is already Traditional Chinese.
     // Keep protocol names, units, account IDs and hardware payloads unchanged.
     const CONSOLE_TRANSLATIONS = `
+Gateway unavailable. USB monitoring continues.|Gateway unavailable. USB monitoring continues.|網關無法連線，USB 監測仍在運作。
 Check the IR readings and restart pairing.|Check the IR readings and restart pairing.|請檢查紅外線訊號並重新配對。
 Separate the two edges and select Start pairing. Align one pair of edges, check both node IDs and Y channels, then select Confirm pairing.|Separate the two edges and select Start pairing. Align one pair of edges, check both node IDs and Y channels, then select Confirm pairing.|分開兩個側邊並選擇「開始配對」。對準一組側邊，核對兩個節點編號及 Y 通道，再選擇「確認配對」。
 Pairings are saved only in this browser. Reconfirm saved pairs after reloading.|Pairings are saved only in this browser. Reconfirm saved pairs after reloading.|配對只儲存在此瀏覽器中。重新載入後請再次確認配對。

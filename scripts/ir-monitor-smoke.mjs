@@ -39,7 +39,7 @@ try {
   await page.evaluate(() => {
     let seq = 0;
     const publish = (ir_mask, ir_channels) => parseHardwarePacket(JSON.stringify({
-      type: 'telemetry', id: 1, boot_id: 5, mac: '02:00:00:00:00:01', seq: ++seq, ir_mask, ir_channels, transport: "node_usb"
+      type: 'telemetry', id: 1, boot_id: 5, mac: '02:00:00:00:00:01', seq: ++seq, ir_mask, ir_channels, transport: "node_usb", wifi_connected: true, mqtt_connected: false
     }));
     const read = () => [...document.querySelectorAll('#irReadings [data-ir-value]')].map(el => el.dataset.irValue).join('');
     for (let mask = 0; mask < 64; ++mask) {
@@ -53,6 +53,8 @@ try {
     }
     publish(undefined, [true,false,true,false,false,false]);
     if (read() !== '101000' || !document.querySelector('#irReadings').textContent.includes('USB')) throw Error('USB channel array');
+    const link = document.querySelector('#mqttLinkState');
+    if (link.hidden || !link.textContent.includes('Wi-Fi ✓') || !link.textContent.includes('MQTT ✕')) throw Error('USB and MQTT status conflated');
     publish(undefined, [true, false]);
     if (read() !== '—'.repeat(6)) throw Error('Short channel array');
     publish(5);

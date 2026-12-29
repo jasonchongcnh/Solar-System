@@ -667,7 +667,29 @@
         <div class="ir-grid">${cells}</div></div>`;
     }
 
+    let mqttLink = null;
+    function updateMqttLink(data) {
+      if (data.transport === 'node_usb') {
+        mqttLink = { wifi: data.wifi_connected, mqtt: data.mqtt_connected, time: Date.now(), usb: true };
+      } else if (data.protocol === 'HexagonSolar/MQTT/1' && ['heartbeat','ready','pong'].includes(data.type)) {
+        mqttLink = { wifi: data.ap_active, mqtt: data.status === 'listening', time: Date.now() };
+      } else if (data.type === 'error' && ['mqtt_offline','mqtt_connection_error','mqtt_subscribe_failed'].includes(data.code)) {
+        mqttLink = { mqtt: false, time: Date.now() };
+      }
+    }
+
     function refreshIRMonitor() {
+      const link = document.getElementById('mqttLinkState');
+      if (link) {
+        link.hidden = !mqttLink || !isHardwareConnected;
+        if (!link.hidden) {
+          const fresh = Date.now() - mqttLink.time < (mqttLink.usb ? 3000 : 12000);
+          const mark = value => !fresh || typeof value !== 'boolean' ? '?' : value ? '✓' : '✕';
+          const status = `${mqttLink.usb ? 'Wi-Fi' : 'AP'} ${mark(mqttLink.wifi)}   ·   MQTT ${mark(mqttLink.mqtt)}`;
+          if (link.textContent !== status) link.textContent = status;
+          link.style.color = fresh && mqttLink.mqtt === false ? 'var(--accent-warning)' : 'var(--text-secondary)';
+        }
+      }
       const panel = document.getElementById('irReadings');
       if (!panel) return;
       const rows = [...deviceTelemetry].filter(([, r]) => r.source === TELEMETRY_SOURCE_LIVE && r.pairingEligible !== false)
@@ -1159,6 +1181,7 @@
           }
         });
       }
+      if (!connected) mqttLink = null;
       isHardwareConnected = connected;
       const badge = document.getElementById('baseConnBadge');
       const btnText = document.getElementById('btnSerialText');
@@ -1402,11 +1425,10 @@
       if (!reconnect) wsReconnectAttempts = 0;
       wsLastUrl = url;
       wsShouldReconnect = true;
-      if (serialPort) await disconnectSerial();
-      if (generation !== wsConnectGeneration) return;
+      // Keep the active USB stream until the replacement gateway responds.
       const previous = wsClient;
       wsClient = null;
-      if (previous) setHardwareConnected(false);
+      if (previous && !serialPort) setHardwareConnected(false);
       previous?.close();
       if (location.protocol === 'https:' && url.startsWith('ws:')) {
         wsShouldReconnect = false;
@@ -1417,19 +1439,46 @@
       try {
         const socket = new WebSocket(url);
         wsClient = socket;
-        socket.onopen = () => {
-          if (wsClient !== socket) return;
+        let awaitingGateway = Boolean(serialPort);
+        let handoffTimer;
+        const activate = () => {
           wsReconnectAttempts = 0;
           lastHardwarePacketTime = Date.now();
           setHardwareConnected(true, `Wi-Fi (${url})`);
           appendTerminalLog('sys', '[SYS] WebSocket connected.');
           sendHardwareCommand({ cmd: 'ping' });
         };
-        socket.onmessage = event => {
+        socket.onopen = () => {
+          if (wsClient !== socket) return;
+          if (!awaitingGateway) { activate(); return; }
+          socket.send('{"cmd":"ping"}\n');
+          handoffTimer = setTimeout(() => {
+            if (wsClient === socket && awaitingGateway) socket.close();
+          }, 10000);
+        };
+        socket.onmessage = async function receive(event) {
           if (wsClient !== socket || typeof event.data !== 'string') return;
           if (event.data.length > 65536) {
             appendTerminalLog('err', '[ERR] Oversized WebSocket message discarded.');
             return;
+          }
+          if (awaitingGateway) {
+            // A local bridge can accept WebSockets while its remote broker is offline.
+            const ready = event.data.split(/\r?\n/).some(line => {
+              try {
+                const packet = JSON.parse(line);
+                return (['ready', 'pong', 'heartbeat'].includes(packet.type) && packet.status !== 'mqtt_offline')
+                  || (packet.type === 'telemetry' && Number.isInteger(packet.id) && readIRPayload(packet).irChannels);
+              } catch { return false; }
+            });
+            if (!ready) return;
+            clearTimeout(handoffTimer);
+            socket.onmessage = null;
+            if (serialPort) await disconnectSerial();
+            if (wsClient !== socket || generation !== wsConnectGeneration) return;
+            awaitingGateway = false;
+            socket.onmessage = receive;
+            activate();
           }
           event.data.split(/\r?\n/).filter(line => line.trim()).forEach(line => {
             if (line.length > 4096) appendTerminalLog('err', '[ERR] Oversized WebSocket line discarded.');
@@ -1440,7 +1489,14 @@
           if (wsClient === socket) appendTerminalLog('err', `[ERR] WebSocket error: ${url}`);
         };
         socket.onclose = () => {
+          clearTimeout(handoffTimer);
           if (wsClient !== socket) return;
+          if (serialPort && awaitingGateway) {
+            wsClient = null;
+            wsShouldReconnect = false;
+            showToast('Gateway unavailable. USB monitoring continues.');
+            return;
+          }
           wsClient = null;
           setHardwareConnected(false);
           appendTerminalLog('sys', '[SYS] WebSocket connection closed.');
@@ -1448,7 +1504,7 @@
         };
       } catch (error) {
         appendTerminalLog('err', `[ERR] WebSocket connection: ${error.message}`);
-        scheduleWebSocketReconnect();
+        if (!serialPort) scheduleWebSocketReconnect();
       }
     }
 
@@ -1563,6 +1619,7 @@
             && (!Number.isFinite(data.last_rx_ago_ms) || data.last_rx_ago_ms < 0)))) return;
         if (['ready', 'pong'].includes(data.type) && data.mac !== undefined && typeof data.mac !== 'string') return;
         if (options.demo !== true) {
+          updateMqttLink(data);
           hardwareRxCount++;
           lastHardwarePacketTime = Date.now();
           if (isHardwareConnected && document.getElementById('baseConnBadge')?.classList.contains('stale')) {
@@ -1594,6 +1651,7 @@
           // A missing IR payload must not retain an earlier measurement.
           Object.assign(telemetry, irPayload);
           telemetry.directUsb = data.transport === 'node_usb';
+          if (telemetry.directUsb && !options.demo) document.getElementById('netStatusText').textContent = 'USB · HEX-' + String(data.id).padStart(2, '0');
           telemetry.irError = irPayload.irChannels ? '' : data.ir_mask === undefined && data.ir_channels === undefined
             ? 'Missing IR fields. Check firmware version.' : 'Invalid IR readings.';
           telemetry.irSampleCurrent = irPayload.irChannels != null && options.demo !== true;
