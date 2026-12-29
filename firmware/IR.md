@@ -17,14 +17,14 @@ Each TSAL4400 is continuously powered through 220 Ω. Each TEFT4300 has a 10 kΩ
 
 ## Web console
 
-**Single PCB via USB** — After the electrical check above, upload the updated XIAO ESP32-C3 sketch with USB CDC On Boot enabled. Use a USB data cable and close other serial monitors. Open the console in Chrome or Edge on localhost, choose **Connect node or gateway (USB Serial)** at 115200 baud and select the XIAO. The IR monitor shows USB and the node ID. This read-only stream works without MQTT or a gateway. It sends the debounced six-bit mask on changes and repeats it every 500 ms when the main loop is available. Wireless reconnection attempts can delay updates.
+Use the ESP32-C3 MQTT sketch and UNO R4 MQTT gateway. The ESP32-C3 publishes IR readings over Wi-Fi to the broker. The UNO subscribes to the node telemetry and forwards it to the console through its USB port or the MQTT-to-WebSocket bridge. The node USB port is for programming and diagnostic messages only.
 
-**Multiple nodes via gateway** — Update both ends of your radio link together. Reload the web console and connect the gateway via USB or WebSocket. MQTT requires a running broker even with a USB gateway. Find **IR monitor** under **Base Station**. A green 1 means a receiver detects light. Zero means clear. Missing, malformed, disconnected or expired readings show a dash. The display expires after three seconds without a fresh node report. See [guided pairing](GUIDED-NEIGHBORS.md) for identifying neighbors.
+Update both ends of your radio link together. Reload the web console and connect the gateway via USB or WebSocket. MQTT requires a running broker even with a USB gateway. Find **IR monitor** under **Base Station**. A green 1 means a receiver detects light. Zero means clear. Missing, malformed, disconnected or expired readings show a dash. The display expires after three seconds without a fresh node report. See [guided pairing](GUIDED-NEIGHBORS.md) for identifying neighbors.
 
 After electrical review, check each edge with and without a facing emitter. Confirm reliable logic levels, bit order and adjacent-channel isolation under sun, shade and reflections. Intermediate voltages can give ambiguous digital readings. Continuous IR cannot identify the transmitting node or confirm attachment. Use guided pairing for identity. The optional UART identity hardware is absent from this drawing.
 
 ### Checking the remote MQTT server
 
-The MQTT sketch sends separate Wi-Fi and MQTT status flags over USB. A check mark means connected, a cross means disconnected and a question mark means unknown or stale. A USB reading alone cannot confirm broker delivery. The ESP-NOW sketch does not use MQTT.
+The base station reports AP and MQTT status. A check mark means connected, a cross means disconnected and a question mark means unknown or stale. Verify both indicators and a fresh node report.
 
 Check the address of the adapter connected to HexagonSolar-UNO-R4 on the broker computer. Both the UNO and XIAO expect 192.168.4.250 on port 1883 by default. Use ipconfig on Windows or ifconfig on macOS. If this address differs, verify the network settings before changing either sketch. The console connects to the WebSocket bridge on port 8081. The default bridge accepts connections only from its own computer. Run the console and bridge there, or run the bridge on a second computer with MQTT_URL set to the remote broker URL on the same network.

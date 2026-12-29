@@ -376,21 +376,6 @@ bool configureHardwareId() {
   return false;
 }
 
-// Mirror debounced readings to a USB host without requiring a gateway.
-void publishUsbIR(uint32_t now) {
-  static uint32_t last = 0;
-  static uint8_t previous = 255;
-  if (!Serial || now < 150 || (previous == irMask && uint32_t(now - last) < 500)) return;
-  last = now;
-  previous = irMask;
-  char line[240];
-  snprintf(line, sizeof(line),
-    R"({"type":"telemetry","transport":"node_usb","id":%u,"mac":"%s","boot_id":%lu,"seq":%lu,"ir_mask":%u,"enabled":%s,"power_control_available":false})",
-    unsigned(nodeId), WiFi.macAddress().c_str(), (unsigned long)bootId,
-    (unsigned long)++nextSequence, unsigned(irMask), enabled ? "true" : "false");
-  Serial.println(line);
-}
-
 void setup() {
   Serial.begin(115200);
   // Validate before configuring outputs, so a relay typo cannot drive a sensor.
@@ -436,7 +421,6 @@ void loop() {
   elapsedUptimeMs += static_cast<uint32_t>(now - lastUptimeTick);
   lastUptimeTick = now;
   pollIRInputs(now);
-  publishUsbIR(now);
   processReceived();
   serviceRadio(now);
   delay(1);

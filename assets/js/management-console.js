@@ -663,15 +663,13 @@
         const value = state === 'Live' ? Number(record.irChannels[side]) : '—';
         return `<span data-ir-side="${side}" data-ir-value="${value}">Y${side}<b>${value}</b></span>`;
       }).join('');
-      return `<div class="ir-node" data-ir-node="${id}"><div><strong>HEX-${String(id).padStart(2, '0')}</strong><span>${record.directUsb ? 'USB · ' : ''}<span>${state}</span></span></div>
+      return `<div class="ir-node" data-ir-node="${id}"><div><strong>HEX-${String(id).padStart(2, '0')}</strong><span>${state}</span></div>
         <div class="ir-grid">${cells}</div></div>`;
     }
 
     let mqttLink = null;
     function updateMqttLink(data) {
-      if (data.transport === 'node_usb') {
-        mqttLink = { wifi: data.wifi_connected, mqtt: data.mqtt_connected, time: Date.now(), usb: true };
-      } else if (data.protocol === 'HexagonSolar/MQTT/1' && ['heartbeat','ready','pong'].includes(data.type)) {
+      if (data.protocol === 'HexagonSolar/MQTT/1' && ['heartbeat','ready','pong'].includes(data.type)) {
         mqttLink = { wifi: data.ap_active, mqtt: data.status === 'listening', time: Date.now() };
       } else if (data.type === 'error' && ['mqtt_offline','mqtt_connection_error','mqtt_subscribe_failed'].includes(data.code)) {
         mqttLink = { mqtt: false, time: Date.now() };
@@ -683,9 +681,9 @@
       if (link) {
         link.hidden = !mqttLink || !isHardwareConnected;
         if (!link.hidden) {
-          const fresh = Date.now() - mqttLink.time < (mqttLink.usb ? 3000 : 12000);
+          const fresh = Date.now() - mqttLink.time < 12000;
           const mark = value => !fresh || typeof value !== 'boolean' ? '?' : value ? '✓' : '✕';
-          const status = `${mqttLink.usb ? 'Wi-Fi' : 'AP'} ${mark(mqttLink.wifi)}   ·   MQTT ${mark(mqttLink.mqtt)}`;
+          const status = `AP ${mark(mqttLink.wifi)}   ·   MQTT ${mark(mqttLink.mqtt)}`;
           if (link.textContent !== status) link.textContent = status;
           link.style.color = fresh && mqttLink.mqtt === false ? 'var(--accent-warning)' : 'var(--text-secondary)';
         }
@@ -694,7 +692,7 @@
       if (!panel) return;
       const rows = [...deviceTelemetry].filter(([, r]) => r.source === TELEMETRY_SOURCE_LIVE && r.pairingEligible !== false)
         .sort(([a], [b]) => a - b).map(([id, r]) => irRow(id, r)).join('');
-      const html = rows || (isHardwareConnected ? '<span>Waiting for node telemetry</span>' : '<span>Connect a node over USB or select a gateway.</span>');
+      const html = rows || (isHardwareConnected ? '<span>Waiting for node telemetry</span>' : '<span>Connect the base station to monitor MQTT nodes.</span>');
       if (panel._irHtml !== html) {
         panel.innerHTML = html;
         panel._irHtml = html;
@@ -1217,7 +1215,7 @@
           badge.className = 'status-pill warning';
           badge.style.cursor = 'pointer';
         }
-        if (btnText) btnText.textContent = '連線節點或網關 (USB Serial)';
+        if (btnText) btnText.textContent = '連線基站 (USB Serial)';
         if (endp) endp.textContent = hardwareSessionStarted ? '未連接 (保留最後實測資料)' : '未連接 (模擬模式運行中)';
         if (netStatus) netStatus.textContent = hardwareSessionStarted ? 'Disconnected' : 'Standby (Simulation)';
         if (netRxEl) netRxEl.title = 'Simulation data is active until hardware telemetry is connected';
@@ -1467,8 +1465,8 @@
             const ready = event.data.split(/\r?\n/).some(line => {
               try {
                 const packet = JSON.parse(line);
-                return (['ready', 'pong', 'heartbeat'].includes(packet.type) && packet.status !== 'mqtt_offline')
-                  || (packet.type === 'telemetry' && Number.isInteger(packet.id) && readIRPayload(packet).irChannels);
+                return packet.transport !== 'node_usb' && ((['ready', 'pong', 'heartbeat'].includes(packet.type) && packet.status !== 'mqtt_offline')
+                  || (packet.type === 'telemetry' && Number.isInteger(packet.id) && readIRPayload(packet).irChannels));
               } catch { return false; }
             });
             if (!ready) return;
@@ -1604,6 +1602,8 @@
         const data = JSON.parse(rawLine);
         if (!data || typeof data !== 'object' || Array.isArray(data)
           || !['telemetry', 'node_status', 'heartbeat', 'ready', 'pong', 'tx_ack', 'tx_pending', 'cmd_error', 'error'].includes(data.type)) return;
+        // Ignore direct test frames from nodes still running older firmware.
+        if (data.transport === 'node_usb') return;
         if (data.type === 'telemetry' && (!Number.isInteger(data.id) || data.id < 1 || data.id > 255)) {
           appendTerminalLog('err', '[ERR] Ignored telemetry with invalid node ID.');
           return;
@@ -1650,8 +1650,6 @@
           }, options.demo === true ? TELEMETRY_SOURCE_SIM : TELEMETRY_SOURCE_LIVE);
           // A missing IR payload must not retain an earlier measurement.
           Object.assign(telemetry, irPayload);
-          telemetry.directUsb = data.transport === 'node_usb';
-          if (telemetry.directUsb && !options.demo) document.getElementById('netStatusText').textContent = 'USB · HEX-' + String(data.id).padStart(2, '0');
           telemetry.irError = irPayload.irChannels ? '' : data.ir_mask === undefined && data.ir_channels === undefined
             ? 'Missing IR fields. Check firmware version.' : 'Invalid IR readings.';
           telemetry.irSampleCurrent = irPayload.irChannels != null && options.demo !== true;

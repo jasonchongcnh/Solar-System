@@ -234,25 +234,9 @@ void onMqtt(int size) {
   snprintf(lastCommandName, sizeof(lastCommandName), "%s", cmd);
   acknowledge(gateway, seq, cmd, success);
 }
-// Mirror debounced readings to a USB host without requiring a gateway.
-void publishUsbIR(uint32_t now) {
-  static uint32_t last = 0;
-  static uint8_t previous = 255;
-  if (!Serial || now < 150 || (previous == irMask && uint32_t(now - last) < 500)) return;
-  last = now;
-  previous = irMask;
-  const bool wifiUp = WiFi.status() == WL_CONNECTED;
-  char line[320];
-  snprintf(line, sizeof(line),
-    R"({"type":"telemetry","transport":"node_usb","wifi_connected":%s,"mqtt_connected":%s,"id":%u,"mac":"%s","boot_id":%lu,"seq":%lu,"ir_mask":%u,"enabled":%s,"power_control_available":false})",
-    wifiUp ? "true" : "false", wifiUp && mqtt.connected() ? "true" : "false",
-    unsigned(nodeId), WiFi.macAddress().c_str(), (unsigned long)bootId,
-    (unsigned long)++sequence, unsigned(irMask), enabled ? "true" : "false");
-  Serial.println(line);
-}
-
 void setup() {
   Serial.begin(115200);
+  if (!APConfig::credentialsValid()) { Serial.println("Invalid AP credentials; MQTT disabled."); return; }
   if (!validPins()) { Serial.println("Invalid pins/ID; MQTT disabled."); return; }
   if (NodeConfig::POWER_RELAY_PIN >= 0) {
     digitalWrite(NodeConfig::POWER_RELAY_PIN, NodeConfig::RELAY_ACTIVE_HIGH ? LOW : HIGH);
@@ -274,7 +258,6 @@ void setup() {
   mqtt.setCleanSession(true); mqtt.setConnectionTimeout(2000); mqtt.setKeepAliveInterval(15000);
   mqtt.onMessage(onMqtt); mqtt.beginWill(statusTopic, true, 1); mqtt.print("offline"); mqtt.endWill();
   ready = true;
-  if (!APConfig::credentialsValid()) Serial.println("Invalid AP credentials; USB monitoring only.");
   resetEdgeIdentities();
 }
 void loop() {
@@ -282,8 +265,6 @@ void loop() {
   readIRChannels(); serviceEdgeIdentities(); const uint32_t now = millis();
   // Drop a stale socket so the normal retry path can rejoin the AP.
   if (WiFi.status() != WL_CONNECTED && mqtt.connected()) mqtt.stop();
-  publishUsbIR(now);
-  if (!APConfig::credentialsValid()) { delay(1); return; }
   if ((!attempted || now - lastRetry >= MC::RETRY_MS) && !mqtt.connected()) {
     attempted = true; lastRetry = now;
     if (WiFi.status() != WL_CONNECTED) WiFi.begin(APConfig::SSID, APConfig::PASSWORD);

@@ -92,6 +92,7 @@ void retryTests() {
 void irTelemetryTests() {
   reset(); setup(); loop();
   JsonDocument first = lastTelemetry();
+  check(std::string(telemetryTopic) == "hexagon/v1/nodes/" + std::to_string(NodeConfig::MANUAL_NODE_ID) + "/telemetry", "configured MQTT node topic");
   check(first["neighbor_detection"] == (NodeConfig::EDGE_IDENTITY_ENABLED ? "ready" : "disabled") &&
         first["edge_neighbors"].size() == 6 && first["edge_neighbors"][0].isNull(), "unpaired edges never invent module IDs");
   check(first["ir_mask"] == 0 && first["config_bits"].isNull(), "initial six inputs are clear and ID source is manual");
@@ -112,12 +113,8 @@ void irTelemetryTests() {
   check(active["ir_mask"] == 63 && active["seq"].as<uint32_t>() > firstSeq, "changed six-IR state publishes a newer sequence");
   check(active["mac"] == "02:00:00:00:00:01" && active["rssi"] == -61, "telemetry includes actual mocked AP link metadata");
   check(telemetryCount() == initialCount + 1, "debounced changes are coalesced into one publication");
-  Serial.output.clear();
-  publishUsbIR(Mock::now + 501);
-  JsonDocument usb;
-  check(!deserializeJson(usb, Serial.output) && usb["transport"] == "node_usb" &&
-        usb["wifi_connected"] == true && usb["mqtt_connected"] == true && usb["ir_mask"] == 63 && usb["id"] == nodeId && usb["mac"] == WiFi.macAddress(),
-        "USB reports the debounced mask and node identity");
+  check(Serial.output.find("ir_mask") == std::string::npos, "IR telemetry stays off node USB");
+  check(active["seq"].as<uint32_t>() == firstSeq + 1, "only MQTT publications advance the sequence");
   const size_t afterChange = telemetryCount();
   Mock::now += NodeConfig::TELEMETRY_PERIOD_MS; loop();
   check(telemetryCount() == afterChange + 1, "periodic telemetry continues without IR changes");
@@ -189,7 +186,8 @@ void handshake(unsigned side, unsigned id) {
 }
 void edgeTests() {
   if (!NodeConfig::EDGE_IDENTITY_ENABLED) return;
-  reset(); setup(); loop(); attachAllEdges(); handshake(0, 2);
+  // The fixture reserves peer IDs 2–7 and uses local MAC suffix 01.
+  reset(); nodeId = 1; setup(); loop(); attachAllEdges(); handshake(0, 2);
   check(MockWire::sda == D9 && MockWire::scl == D10 && MockWire::clock == 400000 && MockWire::timeout == 10,
         "edge UARTs use explicit free pins and bounded I2C timeout");
   check(telemetry(), "confirmed neighbor telemetry publishes");
@@ -223,7 +221,8 @@ void edgeTests() {
   edgePorts[1].peer.id = edgePorts[2].peer.id = edgePorts[0].peer.id; ++Mock::now; serviceEdgeIdentities();
   check(!edgePorts[0].confirmed && !edgePorts[1].confirmed && !edgePorts[2].confirmed,
         "all three duplicate IDs are revoked before any conflict endpoint is cleared");
-  reset(); setup(); loop(); attachAllEdges();
+  // The fixture reserves peer IDs 2–7 and uses local MAC suffix 01.
+  reset(); nodeId = 1; setup(); loop(); attachAllEdges();
   for (unsigned side = 0; side < 3; ++side) handshake(side, side + 2);
   edgePorts[1].peer.id = edgePorts[0].peer.id;
   memcpy(edgePorts[1].peer.mac, edgePorts[2].peer.mac, 6); ++Mock::now; serviceEdgeIdentities();

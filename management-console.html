@@ -9,7 +9,7 @@
   <title>水面智慧浮動太陽能發電系統 - 管理控制台</title>
   <script src="assets/js/theme.js"></script>
   <link rel="stylesheet" href="assets/css/management-console.css">
-  <link rel="stylesheet" href="assets/css/console-workspace.css?v=ir4">
+  <link rel="stylesheet" href="assets/css/console-workspace.css?v=mqtt5">
   <link rel="stylesheet" href="assets/css/theme.css">
 </head>
 
@@ -278,7 +278,7 @@
                 <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:8px; margin-bottom:10px">
                   <button class="toolbar-btn primary" id="btnConnectSerial" onclick="handleConnectSerial()"
                     style="justify-content:center; padding:8px 6px">
-                    <span>🔌</span><span id="btnSerialText">連線節點或網關 (USB Serial)</span>
+                    <span>🔌</span><span id="btnSerialText">連線基站 (USB Serial)</span>
                   </button>
                   <button class="toolbar-btn" id="btnConnectWs" onclick="openWsConnectModal()"
                     style="justify-content:center; padding:8px 6px">
@@ -304,7 +304,7 @@
                 <section class="ir-monitor" aria-labelledby="irHeading">
                   <h3 id="irHeading">IR monitor</h3>
                   <div id="mqttLinkState" role="status" hidden></div>
-                  <div id="irReadings"><span>Connect a node over USB or select a gateway.</span></div>
+                  <div id="irReadings"><span>Connect the base station to monitor MQTT nodes.</span></div>
                   <small>1 = IR detected · 0 = clear · — = unavailable</small>
                   <small>IR alone cannot identify the neighboring node.</small>
                 </section>
@@ -798,9 +798,9 @@
     </div>
   </div>
 
-  <script src="assets/js/ir-neighbor-pairing.js?v=ir4"></script>
-  <script src="assets/js/management-console.js?v=ir4"></script>
-  <script src="assets/js/management-console-i18n.js?v=ir4"></script>
+  <script src="assets/js/ir-neighbor-pairing.js?v=mqtt5"></script>
+  <script src="assets/js/management-console.js?v=mqtt5"></script>
+  <script src="assets/js/management-console-i18n.js?v=mqtt5"></script>
   <script src="assets/js/vendor/lucide.min.js"></script>
   <script src="assets/js/console-workspace.js?v=20261113"></script>
 </body>
